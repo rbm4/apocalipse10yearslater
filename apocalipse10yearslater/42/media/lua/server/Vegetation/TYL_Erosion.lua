@@ -176,6 +176,19 @@ end
 function M.TYL_ER_Place(square, obj, kind, px, py, pz, options)
     if not square or not obj then return nil end
     if not U.TYL_CanEditAt(px or square:getX(), py or square:getY(), pz or square:getZ()) then return nil end
+    if isServer() then
+        -- Erosion adoption can replace existing objects without emitting removal packets.
+        local md = obj:getModData()
+        if kind == "tree" then
+            md.TYLTree = true
+            if options and options.family then md.TYLTreeFamily = options.family end
+        else
+            md.TYLBush = true
+        end
+        if U.TYL_AddObject(square, obj, px, py, pz) then return obj end
+        return nil
+    end
+
     local okAdd = square.AddTileObject and pcall(square.AddTileObject, square, obj)
     if not okAdd then return nil end
 

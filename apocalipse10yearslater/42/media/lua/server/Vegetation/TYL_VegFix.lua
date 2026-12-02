@@ -1,3 +1,4 @@
+local NativeSync = require("Core/TYL_NativeSync")
 local M = {}
 
 local TYL_C = require("Core/TYL_Cache")
@@ -97,7 +98,7 @@ end
 
 local function TYL_VF_Tx(obj)
     if isServer and isServer() and obj and obj.transmitUpdatedSpriteToClients then
-        pcall(obj.transmitUpdatedSpriteToClients, obj)
+        pcall(NativeSync.sprite, obj)
     end
 end
 

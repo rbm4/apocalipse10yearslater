@@ -1,3 +1,4 @@
+local NativeSync = require("Core/TYL_NativeSync")
 local Progress = require("Core/TYL_DecayProgress")
 local TYL_C = require("Core/TYL_Cache")
 local Cfg = require("Core/TYL_Data")
@@ -609,6 +610,7 @@ local function TYL_AddObject(square, obj, px, py, pz)
         return false
     end
 
+    NativeSync.flushSquare(square)
     perfEngIn()
     add(square, obj)
     perfEngOut()
@@ -649,6 +651,7 @@ local function TYL_AddTileObject(square, obj, px, py, pz)
         return false
     end
 
+    NativeSync.flushSquare(square)
     perfEngIn()
     add(square, obj)
     perfEngOut()
@@ -790,17 +793,12 @@ local function TYL_Tx(obj)
         obj:transmitCompleteItemToClients()
     end
 end
-local function TYL_TxMd(obj)
-    if obj and obj:getObjectIndex() >= 0 and not (TYL_C.holdObj and TYL_C.holdObj[obj]) then
-        obj:transmitModData()
-    end
-end
-
 local function HoldPut(square, obj, kind, x, y, z, at)
     local wasOn = TYL_C.holdOn
     TYL_C.holdOn = false
     if TYL_C.holdObj then TYL_C.holdObj[obj] = nil end
     local nm = obj.getSpriteName and obj:getSpriteName() or nil
+    NativeSync.flushSquare(square)
     perfEngIn()
     local put = false
     if at then
@@ -1247,6 +1245,8 @@ local function TYL_SafeRemoveObject(square, obj, px, py, pz)
         end
     end
 
+    NativeSync.flushSquare(square)
+    for i = 1, #affected do NativeSync.flushSquare(affected[i][2]) end
     perfEngIn()
     local ok = pcall(square.transmitRemoveItemFromSquare, square, obj)
     perfEngOut()
@@ -1292,7 +1292,6 @@ M.TYL_NamesAt = TYL_NamesAt
 M.TYL_ObjList = TYL_ObjList
 M.TYL_ObjListAt = TYL_ObjListAt
 M.TYL_Tx = TYL_Tx
-M.TYL_TxMd = TYL_TxMd
 M.TYL_HoldTick = TYL_HoldTick
 M.TYL_HoldRestore = TYL_HoldRestore
 M.TYL_HoldFlushAt = TYL_HoldFlushAt

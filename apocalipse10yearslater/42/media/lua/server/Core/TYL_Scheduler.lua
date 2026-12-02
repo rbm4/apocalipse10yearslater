@@ -1,3 +1,4 @@
+local NativeSync = require("Core/TYL_NativeSync")
 local BPLib = require("ApocalipseBR_BPLib")
 local C = require("Core/TYL_Cache")
 local Data = require("Core/TYL_Data")
@@ -113,7 +114,7 @@ local function decayStep(state, overBudget)
         return outsidePlayerView(targetX, targetY, targetZ)
     end
     C.decayFootprint = state.edited
-    local ok, finished = pcall(Rules.TYL_DecayStep, square, cfg, state)
+    local ok, finished = pcall(NativeSync.batch, Rules.TYL_DecayStep, square, cfg, state)
     C.decayFootprint = nil
     C.decayCanEdit = nil
     U.TYL_ClearTickCaches()
@@ -193,7 +194,7 @@ local function maintainWorld()
     local prune = pruneRequested
     pruneRequested = false
     C.decayCanEdit = outsidePlayerView
-    local ok, err = pcall(function()
+    local ok, err = pcall(NativeSync.batch, function()
         if Blend.TYL_B_HasQueued() then Blend.TYL_B_DrainTick(cfg, 1, false, 0) end
         if prune and cfg.blendEnabled then Blend.TYL_B_PruneDeferred(true) end
         if (C.holdN or 0) > 0 then U.TYL_HoldTick() end

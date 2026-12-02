@@ -22,6 +22,7 @@ local function TYL_SpawnVehicleNow(j)
     if vehicle then
         U.TYL_MarkEditedAt(j.x, j.y, j.z)
         vehicle:setRust(1.0)
+        vehicle:transmitRust()
         local sides, blood = TYL_DATA.vehiculeSide, j.blood
         if sides and blood then
             for i = 1, #sides do

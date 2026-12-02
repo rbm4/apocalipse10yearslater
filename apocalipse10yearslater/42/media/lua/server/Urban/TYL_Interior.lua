@@ -1,3 +1,4 @@
+local NativeSync = require("Core/TYL_NativeSync")
 local TYL_C = require("Core/TYL_Cache")
 local Cfg = require("Core/TYL_Data")
 local U = require("Core/TYL_Utils")
@@ -116,48 +117,9 @@ local function TYL_SpawnOpeningCluster(openingSquare, cfg, px, py, pz)
     end
 end
 
-local function TYL_SyncOpeningSquare(square, obj, px, py, pz)
-    if obj then
-        if obj.transmitUpdatedSpriteToClients then
-            pcall(function()
-                obj:transmitUpdatedSpriteToClients()
-            end)
-        end
-
-        if obj.transmitModData then
-            pcall(function()
-                obj:transmitModData()
-            end)
-        end
-    end
-
-    if not square then
-        return
-    end
-
-    if square.RecalcProperties then
-        pcall(function()
-            square:RecalcProperties()
-        end)
-    end
-
-    if square.transmitItems then
-        pcall(function()
-            square:transmitItems()
-        end)
-    end
-
-    if square.transmitModdata and isServer() then
-        pcall(function()
-            square:transmitModdata()
-        end)
-    end
-
-    if px then
-        U.TYL_MarkEditedAt(px, py, pz)
-    else
-        U.TYL_MarkEditedAt(square:getX(), square:getY(), square:getZ())
-    end
+local function TYL_UpdateOpeningSquare(square, px, py, pz)
+    square:RecalcProperties()
+    U.TYL_MarkEditedAt(px or square:getX(), py or square:getY(), pz or square:getZ())
 end
 
 local fenceSkip = {}
@@ -267,7 +229,8 @@ local function TYL_ProcessFenceDamage(square, obj, cfg, px, py, pz)
                 end)
 
                 if ok then
-                    TYL_SyncOpeningSquare(square, obj, px, py, pz)
+                    NativeSync.sprite(obj)
+                    TYL_UpdateOpeningSquare(square, px, py, pz)
                 end
 
                 fenceSkip[origName] = true
@@ -278,6 +241,9 @@ local function TYL_ProcessFenceDamage(square, obj, cfg, px, py, pz)
             fenceOK[origName] = true
         end
 
+        if obj:getSprite() ~= sprite then
+            U.TYL_MarkEditedAt(px or square:getX(), py or square:getY(), pz or square:getZ())
+        end
         return true
     end
 
@@ -300,7 +266,7 @@ local function TYL_ProcessFenceDamage(square, obj, cfg, px, py, pz)
     return false
 end
 
-local function TYL_SyncDoorArea(square, px, py, pz)
+local function TYL_RecalcDoorArea(square, px, py, pz)
     local x = px or square:getX()
     local y = py or square:getY()
     local z = pz or square:getZ()
@@ -317,12 +283,6 @@ local function TYL_SyncDoorArea(square, px, py, pz)
                 if sq.RecalcProperties then
                     pcall(function()
                         sq:RecalcProperties()
-                    end)
-                end
-
-                if isServer() and sq.transmitModdata then
-                    pcall(function()
-                        sq:transmitModdata()
                     end)
                 end
 
@@ -367,16 +327,17 @@ local function TYL_ProcessRuinedWindowDoor(square, obj, cfg, px, py, pz)
 
         local ok = false
 
+        NativeSync.flushSquare(square)
         pcall(function()
             obj:smashWindow()
-            ok = true
+            ok = obj:isDestroyed()
         end)
 
         if not ok then
             return false
         end
 
-        TYL_SyncOpeningSquare(square, obj, px, py, pz)
+        TYL_UpdateOpeningSquare(square, px, py, pz)
         if TYL_C.blendOpened then
             TYL_C.blendOpened(square, px or square:getX(), py or square:getY(), pz or square:getZ())
         end
@@ -438,6 +399,7 @@ local function TYL_ProcessRuinedWindowDoor(square, obj, cfg, px, py, pz)
             affected[i] = sq
         end
 
+        for i = 1, #affected do NativeSync.flushSquare(affected[i]) end
         local ok = false
 
         if ddIdx >= 0 and IsoDoor.destroyDoubleDoor then
@@ -471,8 +433,8 @@ local function TYL_ProcessRuinedWindowDoor(square, obj, cfg, px, py, pz)
                 U.TYL_MarkEditedAt(sq:getX(), sq:getY(), sq:getZ())
             end
         end
-        TYL_SyncDoorArea(square, px, py, pz)
-        TYL_SyncOpeningSquare(square, nil, px, py, pz)
+        TYL_RecalcDoorArea(square, px, py, pz)
+        TYL_UpdateOpeningSquare(square, px, py, pz)
         if TYL_C.blendOpened then
             TYL_C.blendOpened(square, px or square:getX(), py or square:getY(), pz or square:getZ())
         end
@@ -509,6 +471,8 @@ local function TYL_ProcessBarricade(square, obj, cfg)
     local opposite = obj:getOppositeSquare()
     if opposite and not U.TYL_CanEditAt(opposite:getX(), opposite:getY(), opposite:getZ()) then return false end
 
+    NativeSync.flushSquare(square)
+    if opposite and opposite ~= square then NativeSync.flushSquare(opposite) end
     if TYL_InstanceOf(obj, "IsoWindow") then
         obj:addBarricadesDebug(TYL_Random(random_instance, 2, 5), TYL_Random(random_instance, 0, 5) == 0)
     elseif TYL_InstanceOf(obj, "IsoDoor") then
@@ -564,12 +528,14 @@ local function TYL_ProcessDamagedObject(square, obj, cfg)
         return false
     end
 
+    -- SyncIsoObject addresses an object with a signed byte index.
+    local index = obj:getObjectIndex()
+    if index < 0 or (isServer() and index > 127) then return false end
     local damagePercent = TYL_Random(random_instance, 25, 90)
 
-    obj:setHealth(maxHealth * (1 - damagePercent / 100))
+    obj:setHealth(math.floor(maxHealth * (1 - damagePercent / 100)))
     U.TYL_MarkEditedAt(square:getX(), square:getY(), square:getZ())
-
-    obj:transmitUpdatedSpriteToClients()
+    if isServer() then obj:sync() end
 
     return true
 end
@@ -581,20 +547,14 @@ local function TYL_ProcessGenericObject(square, obj, px, py, pz)
         return false
     end
 
-    if not TYL_SafeRemoveObject(square, obj, px, py, pz) then return false end
-
     local replacement = IsoObject.new((TYL_C.cell or TYL_C.apiCell()), square, TYL_ToString(textureName))
-
-    if not TYL_AddObject(square, replacement, px, py, pz) then return false end
-
+    if not replacement then return false end
     local custom = TYL_DATA.customName[TYL_ToString(textureName)]
+    if custom then replacement:setName(custom) end
 
-    if custom ~= nil then
-        replacement:getProperties():set("CustomName", custom)
-    end
-
-    replacement:transmitCompleteItemToClients()
-    replacement:transmitModData()
+    if not TYL_SafeRemoveObject(square, obj, px, py, pz) then return false end
+    if not TYL_AddObject(square, replacement, px, py, pz) then return false end
+    U.TYL_Tx(replacement)
 
     return true
 end

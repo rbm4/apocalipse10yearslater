@@ -107,7 +107,6 @@ local function TYL_SpawnBush(square, px, py, pz)
     if not managedBush then return false end
 
     U.TYL_Tx(managedBush)
-    U.TYL_TxMd(managedBush)
 
     return true
 end

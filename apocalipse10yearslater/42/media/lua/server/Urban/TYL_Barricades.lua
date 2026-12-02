@@ -763,17 +763,7 @@ local function TYL_BarPlace(square, sprite, north, px, py, pz)
         return false, (err or "") .. " addobject:false"
     end
 
-    if obj.transmitCompleteItemToClients then
-        pcall(function()
-            obj:transmitCompleteItemToClients()
-        end)
-    end
-
-    if obj.transmitModData then
-        pcall(function()
-            obj:transmitModData()
-        end)
-    end
+    U.TYL_Tx(obj)
 
     return true, nil
 end

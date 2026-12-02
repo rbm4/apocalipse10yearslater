@@ -1,3 +1,4 @@
+local NativeSync = require("Core/TYL_NativeSync")
 local TYL_C = require("Core/TYL_Cache")
 local Cfg = require("Core/TYL_Data")
 local U = require("Core/TYL_Utils")
@@ -1066,7 +1067,7 @@ function DF.MigrateLegacy(square, x, y, z)
         end
         if target and type(orig) == "string" and U.TYL_Sprite(orig) then
             if SetObjectSprite(target, orig) then
-                pcall(function() target:transmitUpdatedSpriteToClients() end)
+                pcall(NativeSync.sprite, target)
                 changed = true
             end
         elseif not target and type(orig) == "string" and U.TYL_Sprite(orig) then
@@ -1077,10 +1078,9 @@ function DF.MigrateLegacy(square, x, y, z)
                 local obj = nil
                 pcall(function() obj = IsoObject.new(cell, square, orig) end)
                 if obj then
-                    local ok = pcall(function() square:transmitAddObjectToSquare(obj, 0) end)
-                    if not ok then
-                        ok = pcall(function() square:AddTileObject(obj, 0) end)
-                    end
+                    NativeSync.flushSquare(square)
+                    local ok = pcall(square.transmitAddObjectToSquare, square, obj, 0)
+                        and square:getObjects():contains(obj)
                     changed = ok or changed
                 end
             end
@@ -1104,7 +1104,7 @@ function DF.MigrateLegacy(square, x, y, z)
                     pcall(function() cur = o:getSprite() end)
                     if cur ~= nil and cur ~= reg then
                         if SetObjectSprite(o, nm) then
-                            pcall(function() o:transmitUpdatedSpriteToClients() end)
+                            pcall(NativeSync.sprite, o)
                             changed = true
                         end
                     end
@@ -1135,7 +1135,7 @@ function DF.MigrateLegacy(square, x, y, z)
     local floor = nil
     pcall(function() floor = square:getFloor() end)
     if DF.DetachLegacy(floor, md["TYLBATT"]) then
-        pcall(function() floor:transmitUpdatedSpriteToClients() end)
+        pcall(NativeSync.sprite, floor)
         changed = true
     end
 
@@ -1148,7 +1148,7 @@ function DF.MigrateLegacy(square, x, y, z)
     if changed then
         pcall(function() square:RecalcProperties() end)
         if isServer() then
-            pcall(function() square:transmitModdata() end)
+            pcall(NativeSync.squareData, square)
             DF.perfTx()
         end
         U.TYL_MarkEditedAt(x, y, z)
@@ -1308,7 +1308,7 @@ function AT.Tx(obj)
     local square = obj:getSquare()
     if square then U.TYL_RecordEdit(square:getX(), square:getY(), square:getZ()) end
     if isServer() then
-        pcall(obj.transmitUpdatedSpriteToClients, obj)
+        pcall(NativeSync.sprite, obj)
         DF.perfTx()
     end
 end
@@ -1340,8 +1340,8 @@ function AT.SetMd(square, md, want)
     if md.TYLBBLEND ~= newV then
         md.TYLBBLEND = newV
         U.TYL_RecordEdit(square:getX(), square:getY(), square:getZ())
-        if isServer() and wasSet ~= (newV ~= nil) then
-            pcall(square.transmitModdata, square)
+        if isServer() then
+            pcall(NativeSync.squareData, square)
             DF.perfTx()
         end
         if not wasSet and newV ~= nil then
@@ -1450,8 +1450,11 @@ SyncPiecesRaw = function(square, x, y, z, want)
         end
         AT.Tx(floor)
     end
-    if md then
-        md.TYLBATT = (nWant > 0) and want or nil
+    local attachments = nWant > 0 and want or nil
+    if md and md.TYLBATT ~= attachments then
+        md.TYLBATT = attachments
+        U.TYL_RecordEdit(x, y, z)
+        NativeSync.squareData(square)
     end
 
     AT.SetMd(square, md, want)
@@ -3199,6 +3202,7 @@ local function RebuildWindow(bx, by, cz)
     DF.FinPass(o0, o1, ox, oy, cz, BASE, ST, MAT, DM)
 
     local deferredVisible = false
+    local cell = TYL_C.cell or TYL_C.apiCell()
     for j = o0, o1 do
         for i = o0, o1 do
             local sq = SQ[j][i]
@@ -3207,7 +3211,9 @@ local function RebuildWindow(bx, by, cz)
                 local y = oy + j
                 local key = KEY(x, y, cz)
                 local sig = wsig
-                if TopoGet(bkey, key) == sig then
+                if not cell or cell:getGridSquare(x, y, cz) ~= sq then
+                    deferredVisible = true
+                elseif TopoGet(bkey, key) == sig then
                     TYL_C.stats.blendSkipped = (TYL_C.stats.blendSkipped or 0) + 1
                 elseif not U.TYL_CanEditAt(x, y, cz) then
                     deferredVisible = true
@@ -3226,6 +3232,7 @@ local function RebuildWindow(bx, by, cz)
                     else
                         SyncPieces(sq, x, y, cz, DF.PlanStr(first, pn))
                     end
+                    DF.Check()
                 end
             end
         end
@@ -3860,7 +3867,7 @@ function DF.TYL_B_OnVegetationChanged(x, y, z)
         if md and md["TYLBCLEAN"] then
             md["TYLBCLEAN"] = nil
             md["TYLBCV"] = nil
-            if isServer() then pcall(function() sq:transmitModdata() end) end
+            if isServer() then pcall(NativeSync.squareData, sq) end
         end
     end
     U.TYL_DirtyTileAt(x, y, z)
@@ -3935,7 +3942,7 @@ function AT.RemainingVeg(square, x, y, z, blendOnly)
     return false
 end
 
-function DF.TYL_B_RemoveBlendAt(x, y, z, blendOnly)
+local function removeBlendAt(x, y, z, blendOnly)
     if isClient() then
         return false
     end
@@ -3987,7 +3994,7 @@ function DF.TYL_B_RemoveBlendAt(x, y, z, blendOnly)
             md["TYLBATT"] = (#left > 0) and table.concat(left, "|") or nil
         end
         md["TYLBBLEND"] = nil
-        if isServer() then pcall(function() square:transmitModdata() end) DF.perfTx() end
+        if isServer() then pcall(NativeSync.squareData, square) DF.perfTx() end
     end
 
     U.TYL_MarkEditedAt(x, y, z)
@@ -3995,7 +4002,11 @@ function DF.TYL_B_RemoveBlendAt(x, y, z, blendOnly)
     return done
 end
 
-function DF.TYL_B_StripAt(x, y, z)
+function DF.TYL_B_RemoveBlendAt(x, y, z, blendOnly)
+    return NativeSync.batch(removeBlendAt, x, y, z, blendOnly)
+end
+
+local function stripBlendAt(x, y, z)
     if isClient() then
         return false
     end
@@ -4010,6 +4021,10 @@ function DF.TYL_B_StripAt(x, y, z)
     TYL_C.TopoDrop(x, y, z)
     U.TYL_DirtyTileAt(x, y, z)
     return true
+end
+
+function DF.TYL_B_StripAt(x, y, z)
+    return NativeSync.batch(stripBlendAt, x, y, z)
 end
 
 AT.KINDS_ALL = { grass = true, blend = true, bush = true }
@@ -4035,9 +4050,8 @@ function AT.FlushRepaint()
     AT.PendingBlocks = {}
     AT.PendingCount = 0
     if not (cfg and cfg.blendEnabled) then return end
-    DF.ResetMainMemo()
     for _, b in pairs(pend) do
-        pcall(RebuildWindow, b[1], b[2], b[3])
+        DF.Enqueue(b[1], b[2], b[3])
     end
 end
 

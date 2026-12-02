@@ -101,7 +101,6 @@ local function TYL_AddVine(square, spriteName, px, py, pz)
         TYL_C.vegGateChecked = obj
         if TYL_AddTileObject(square, obj, px, py, pz) then
             U.TYL_Tx(obj)
-            U.TYL_TxMd(obj)
         end
     end
 end

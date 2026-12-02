@@ -198,7 +198,6 @@ local function TYL_SpawnTree(square, sourceTree, px, py, pz)
         TYL_C.holdOn = holdOn
         if not okAdd or not added then return false end
         U.TYL_Tx(candidate)
-        U.TYL_TxMd(candidate)
         return true
     end
 
@@ -210,7 +209,6 @@ local function TYL_SpawnTree(square, sourceTree, px, py, pz)
     if not managedTree then return false end
 
     U.TYL_Tx(managedTree)
-    U.TYL_TxMd(managedTree)
 
     return true
 end

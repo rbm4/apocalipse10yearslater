@@ -1,3 +1,4 @@
+local NativeSync = require("Core/TYL_NativeSync")
 local TYL_C = require("Core/TYL_Cache")
 local U = require("Core/TYL_Utils")
 
@@ -351,9 +352,7 @@ local function TYL_OD_Transmit(obj)
     end
 
     if obj.transmitUpdatedSpriteToClients then
-        pcall(function()
-            obj:transmitUpdatedSpriteToClients()
-        end)
+        pcall(NativeSync.sprite, obj)
     end
 end
 

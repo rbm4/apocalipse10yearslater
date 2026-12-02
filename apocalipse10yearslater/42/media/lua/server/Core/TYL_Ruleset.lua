@@ -1,3 +1,4 @@
+local NativeSync = require("Core/TYL_NativeSync")
 local Progress = require("Core/TYL_DecayProgress")
 local M = {}
 
@@ -830,6 +831,9 @@ local function TYL_ProcessSquareNature(square, cfg, px, py, pz, part)
     local terrain = TYL_TerrainAt(square, x, y, z)
     local isRoad = TYL_ZInLimit(z, TYL_DATA.VEHICLES_MAX_Z) and TYL_IsRoadOn(terrain)
 
+    -- Native zone stories can remove existing objects through RemoveTileObject without a packet.
+    if part == "story" and isServer() then return end
+
     if part == "vehicle" then
         if isRoad then TYL_ProcessSquareVehicles(square, cfg, x, y, z) end
         return
@@ -1168,8 +1172,7 @@ local function TYL_ProcessSquareObjects(square, cfg, px, py, pz)
                         att:add(overlay:newInstance())
 
                         U.TYL_MarkEditedAt(x, y, sqZ)
-                        obj:transmitUpdatedSpriteToClients()
-                        obj:transmitModData()
+                        NativeSync.sprite(obj)
 
                         skipObject = true
                     end
@@ -1194,8 +1197,7 @@ local function TYL_ProcessSquareObjects(square, cfg, px, py, pz)
                         att:add(overlay:newInstance())
 
                         U.TYL_MarkEditedAt(x, y, sqZ)
-                        obj:transmitUpdatedSpriteToClients()
-                        obj:transmitModData()
+                        NativeSync.sprite(obj)
 
                         skipObject = true
                     end
