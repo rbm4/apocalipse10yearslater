@@ -1,0 +1,17 @@
+{
+    "$schema": "https://raw.githubusercontent.com/escapepz/pzstudio/refs/heads/42.20.0/pzstudio.schema.json",
+    "workshop": {
+        "title": "Apocalipse10YearsLater",
+        "visibility": "unlisted",
+        "tags": [
+            "Build 42"
+        ]
+    },
+    "mods": {
+        "apocalipse10yearslater": {
+            "name": "Apocalipse10YearsLater",
+            "description": ""
+        }
+    },
+    "excludes": []
+}

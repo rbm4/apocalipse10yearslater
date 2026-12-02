@@ -1,0 +1,845 @@
+VERSION = 1,
+
+option TYL.vegetationPreset
+{
+    type = enum,
+    numValues = 4,
+    default = 2,
+    page = TYL,
+    translation = TYL_vegetationPreset,
+    valueTranslation = TYL_vegetationPreset_Values,
+}
+
+option TYL.blendPreset
+{
+    type = enum,
+    numValues = 4,
+    default = 2,
+    page = TYL,
+    translation = TYL_blendPreset,
+    valueTranslation = TYL_blendPreset_Values,
+}
+
+option TYL.reclamationPreset
+{
+    type = enum,
+    numValues = 5,
+    default = 3,
+    page = TYL,
+    translation = TYL_reclamationPreset,
+    valueTranslation = TYL_reclamationPreset_Values,
+}
+
+option TYL.roadOvergrowth
+{
+    type = enum,
+    numValues = 5,
+    default = 3,
+    page = TYL,
+    translation = TYL_roadOvergrowth,
+    valueTranslation = TYL_roadOvergrowth_Values,
+}
+
+option TYL.surfaceCracks
+{
+    type = enum,
+    numValues = 5,
+    default = 1,
+    page = TYL,
+    translation = TYL_surfaceCracks,
+    valueTranslation = TYL_surfaceCracks_Values,
+}
+
+option TYL.buildingDamage
+{
+    type = enum,
+    numValues = 5,
+    default = 3,
+    page = TYL,
+    translation = TYL_buildingDamage,
+    valueTranslation = TYL_buildingDamage_Values,
+}
+
+option TYL.trashLevel
+{
+    type = enum,
+    numValues = 5,
+    default = 3,
+    page = TYL,
+    translation = TYL_trashLevel,
+    valueTranslation = TYL_trashLevel_Values,
+}
+
+option TYL.barricadedHouses
+{
+    type = enum,
+    numValues = 5,
+    default = 3,
+    page = TYL,
+    translation = TYL_barricadedHouses,
+    valueTranslation = TYL_barricadedHouses_Values,
+}
+
+option TYL.indoorOvergrowth
+{
+    type = enum,
+    numValues = 5,
+    default = 3,
+    page = TYL,
+    translation = TYL_indoorOvergrowth,
+    valueTranslation = TYL_indoorOvergrowth_Values,
+}
+
+option TYL.vinePreset
+{
+    type = enum,
+    numValues = 4,
+    default = 2,
+    page = TYL,
+    translation = TYL_vinePreset,
+    valueTranslation = TYL_vinePreset_Values,
+}
+
+option TYL.performancePreset
+{
+    type = enum,
+    numValues = 4,
+    default = 2,
+    page = TYL,
+    translation = TYL_performancePreset,
+    valueTranslation = TYL_performancePreset_Values,
+}
+
+option TYL.lowMemoryMode
+{
+    type = boolean,
+    default = false,
+    page = TYL,
+    translation = TYL_lowMemoryMode,
+}
+
+option TYL.instantGeneration
+{
+    type = boolean,
+    default = false,
+    page = TYL,
+    translation = TYL_instantGeneration,
+}
+
+option TYL.instantRadius
+{
+    type = integer,
+    min = 5,
+    max = 100,
+    default = 30,
+    page = TYL,
+    translation = TYL_instantRadius,
+}
+
+option TYL.viewpointCompatibility
+{
+    type = boolean,
+    default = false,
+    page = TYL,
+    translation = TYL_viewpointCompatibility,
+}
+
+option TYL.treePercentage
+{
+    type = integer,
+    min = 0,
+    max = 100,
+    default = 2,
+    page = TYLVegetation,
+    translation = TYL_treePercentage,
+}
+
+option TYL.bushesPercentage
+{
+    type = integer,
+    min = 0,
+    max = 100,
+    default = 7,
+    page = TYLVegetation,
+    translation = TYL_bushesPercentage,
+}
+
+option TYL.grassPercentage
+{
+    type = integer,
+    min = 0,
+    max = 100,
+    default = 30,
+    page = TYLVegetation,
+    translation = TYL_grassPercentage,
+}
+
+option TYL.floorleavesPercentage
+{
+    type = integer,
+    min = 0,
+    max = 100,
+    default = 9,
+    page = TYLVegetation,
+    translation = TYL_floorleavesPercentage,
+}
+
+option TYL.customGrassPercentage
+{
+    type = integer,
+    min = 0,
+    max = 100,
+    default = 4,
+    page = TYLVegetation,
+    translation = TYL_customGrassPercentage,
+}
+
+option TYL.vinePercentage
+{
+    type = integer,
+    min = 0,
+    max = 100,
+    default = 55,
+    page = TYLVegetation,
+    translation = TYL_vinePercentage,
+}
+
+option TYL.blendEnabled
+{
+    type = enum,
+    numValues = 3,
+    default = 1,
+    page = TYLVegetation,
+    translation = TYL_blendEnabled,
+    valueTranslation = TYL_blendEnabled_Values,
+}
+
+option TYL.blendShape
+{
+    type = enum,
+    numValues = 6,
+    default = 1,
+    page = TYLVegetation,
+    translation = TYL_blendShape,
+    valueTranslation = TYL_blendShape_Values,
+}
+
+option TYL.blendWildness
+{
+    type = enum,
+    numValues = 3,
+    default = 1,
+    page = TYLVegetation,
+    translation = TYL_blendWildness,
+    valueTranslation = TYL_blendWildness_Values,
+}
+
+option TYL.noiseSizePercentage
+{
+    type = integer,
+    min = 1,
+    max = 100,
+    default = 20,
+    page = TYLVegetation,
+    translation = TYL_noiseSizePercentage,
+}
+
+option TYL.noiseStyle
+{
+    type = enum,
+    numValues = 4,
+    default = 2,
+    page = TYLVegetation,
+    translation = TYL_noiseStyle,
+    valueTranslation = TYL_noiseStyle_Values,
+}
+
+option TYL.animalLevel
+{
+    type = enum,
+    numValues = 4,
+    default = 3,
+    page = TYLVegetation,
+    translation = TYL_animalLevel,
+    valueTranslation = TYL_animalLevel_Values,
+}
+
+option TYL.animalsPercentage
+{
+    type = integer,
+    min = 0,
+    max = 5,
+    default = 2,
+    page = TYLVegetation,
+    translation = TYL_animalsPercentage,
+}
+
+option TYL.grassOverlayMode
+{
+    type = boolean,
+    default = false,
+    page = TYLVegetation,
+    translation = TYL_grassOverlayMode,
+}
+
+option TYL.blendAbandonment
+{
+    type = enum,
+    numValues = 4,
+    default = 2,
+    page = TYLUrban,
+    translation = TYL_blendAbandonment,
+    valueTranslation = TYL_blendAbandonment_Values,
+}
+
+option TYL.grassPercentageOnRoad
+{
+    type = integer,
+    min = 0,
+    max = 100,
+    default = 60,
+    page = TYLUrban,
+    translation = TYL_grassPercentageOnRoad,
+}
+
+option TYL.floorleavesPercentageOnRoad
+{
+    type = integer,
+    min = 0,
+    max = 100,
+    default = 7,
+    page = TYLUrban,
+    translation = TYL_floorleavesPercentageOnRoad,
+}
+
+option TYL.customGrassPercentageOnRoad
+{
+    type = integer,
+    min = 0,
+    max = 100,
+    default = 0,
+    page = TYLUrban,
+    translation = TYL_customGrassPercentageOnRoad,
+}
+
+option TYL.bushesPercentageOnRoad
+{
+    type = integer,
+    min = 0,
+    max = 100,
+    default = 1,
+    page = TYLUrban,
+    translation = TYL_bushesPercentageOnRoad,
+}
+
+option TYL.treePercentageOnRoad
+{
+    type = integer,
+    min = 0,
+    max = 100,
+    default = 0,
+    page = TYLUrban,
+    translation = TYL_treePercentageOnRoad,
+}
+
+option TYL.enableRoadGrowth
+{
+    type = boolean,
+    default = true,
+    page = TYLUrban,
+    translation = TYL_enableRoadGrowth,
+}
+
+option TYL.roadClusterDropoffPercentage
+{
+    type = double,
+    min = 0.0,
+    max = 100.0,
+    default = 60.0,
+    page = TYLUrban,
+    translation = TYL_roadClusterDropoffPercentage,
+}
+
+option TYL.roadCrackOverlayPercentage
+{
+    type = integer,
+    min = 0,
+    max = 100,
+    default = 0,
+    page = TYLUrban,
+    translation = TYL_roadCrackOverlayPercentage,
+}
+
+option TYL.dirtCrackOverlayPercentage
+{
+    type = integer,
+    min = 0,
+    max = 100,
+    default = 0,
+    page = TYLUrban,
+    translation = TYL_dirtCrackOverlayPercentage,
+}
+
+option TYL.ruinedWindowPercentage
+{
+    type = integer,
+    min = 0,
+    max = 100,
+    default = 35,
+    page = TYLUrban,
+    translation = TYL_ruinedWindowPercentage,
+}
+
+option TYL.ruinedDoorPercentage
+{
+    type = integer,
+    min = 0,
+    max = 100,
+    default = 30,
+    page = TYLUrban,
+    translation = TYL_ruinedDoorPercentage,
+}
+
+option TYL.fencePercentage
+{
+    type = integer,
+    min = 0,
+    max = 100,
+    default = 45,
+    page = TYLUrban,
+    translation = TYL_fencePercentage,
+}
+
+option TYL.wallPercentage
+{
+    type = integer,
+    min = 0,
+    max = 80,
+    default = 3,
+}
+
+option TYL.roofPercentage
+{
+    type = integer,
+    min = 0,
+    max = 100,
+    default = 5,
+    page = TYLUrban,
+    translation = TYL_roofPercentage,
+}
+
+option TYL.damagedObjectsPercentage
+{
+    type = integer,
+    min = 0,
+    max = 100,
+    default = 3,
+    page = TYLUrban,
+    translation = TYL_damagedObjectsPercentage,
+}
+
+option TYL.trashPercentage
+{
+    type = integer,
+    min = 0,
+    max = 100,
+    default = 1,
+    page = TYLUrban,
+    translation = TYL_trashPercentage,
+}
+
+option TYL.trashNearObjectsPercentage
+{
+    type = integer,
+    min = 0,
+    max = 100,
+    default = 3,
+    page = TYLUrban,
+    translation = TYL_trashNearObjectsPercentage,
+}
+
+option TYL.trashOnRoadPercentage
+{
+    type = integer,
+    min = 0,
+    max = 100,
+    default = 1,
+    page = TYLUrban,
+    translation = TYL_trashOnRoadPercentage,
+}
+
+option TYL.trashPercentageInterior
+{
+    type = integer,
+    min = 0,
+    max = 100,
+    default = 7,
+    page = TYLUrban,
+    translation = TYL_trashPercentageInterior,
+}
+
+option TYL.barricadePercentage
+{
+    type = integer,
+    min = 0,
+    max = 100,
+    default = 60,
+    page = TYLUrban,
+    translation = TYL_barricadePercentage,
+}
+
+option TYL.barricadedHousePercentage
+{
+    type = integer,
+    min = 0,
+    max = 100,
+    default = 20,
+    page = TYLUrban,
+    translation = TYL_barricadedHousePercentage,
+}
+
+option TYL.barricadeOpeningPercentage
+{
+    type = integer,
+    min = 0,
+    max = 100,
+    default = 100,
+    page = TYLUrban,
+    translation = TYL_barricadeOpeningPercentage,
+}
+
+option TYL.interiorBlendSpread
+{
+    type = integer,
+    min = 0,
+    max = 2,
+    default = 1,
+    page = TYLUrban,
+    translation = TYL_interiorBlendSpread,
+}
+
+option TYL.overgrowthOpeningBonusPercentage
+{
+    type = integer,
+    min = 0,
+    max = 100,
+    default = 27,
+    page = TYLUrban,
+    translation = TYL_overgrowthOpeningBonusPercentage,
+}
+
+option TYL.overgrowthOpeningRadius
+{
+    type = integer,
+    min = 1,
+    max = 20,
+    default = 4,
+    page = TYLUrban,
+    translation = TYL_overgrowthOpeningRadius,
+}
+
+option TYL.bushesIndoor
+{
+    type = boolean,
+    default = false,
+    page = TYLUrban,
+    translation = TYL_bushesIndoor,
+}
+
+option TYL.interiorSpreadDistance
+{
+    type = integer,
+    min = 1,
+    max = 8,
+    default = 3,
+    page = TYLUrban,
+    translation = TYL_interiorSpreadDistance,
+}
+
+option TYL.interiorSpreadChance
+{
+    type = integer,
+    min = 0,
+    max = 100,
+    default = 24,
+    page = TYLUrban,
+    translation = TYL_interiorSpreadChance,
+}
+
+option TYL.interiorPatchSize
+{
+    type = integer,
+    min = 1,
+    max = 10,
+    default = 4,
+    page = TYLUrban,
+    translation = TYL_interiorPatchSize,
+}
+
+option TYL.interiorClumping
+{
+    type = integer,
+    min = 0,
+    max = 100,
+    default = 60,
+    page = TYLUrban,
+    translation = TYL_interiorClumping,
+}
+
+option TYL.overgrownFurniture
+{
+    type = enum,
+    numValues = 2,
+    default = 2,
+    page = TYLUrban,
+    translation = TYL_overgrownFurniture,
+    valueTranslation = TYL_overgrownFurniture_Values,
+}
+
+option TYL.abandonedVehicles
+{
+    type = enum,
+    numValues = 5,
+    default = 2,
+    page = TYLUrban,
+    translation = TYL_abandonedVehicles,
+    valueTranslation = TYL_abandonedVehicles_Values,
+}
+
+option TYL.vehiclePercentage
+{
+    type = integer,
+    min = 0,
+    max = 5,
+    default = 1,
+    page = TYLUrban,
+    translation = TYL_vehiclePercentage,
+}
+
+option TYL.storyScenes
+{
+    type = enum,
+    numValues = 4,
+    default = 2,
+    page = TYLUrban,
+    translation = TYL_storyScenes,
+    valueTranslation = TYL_storyScenes_Values,
+}
+
+option TYL.storiesPercentage
+{
+    type = integer,
+    min = 0,
+    max = 5,
+    default = 1,
+    page = TYLUrban,
+    translation = TYL_storiesPercentage,
+}
+
+option TYL.optimizationRadius
+{
+    type = integer,
+    min = 0,
+    max = 1000,
+    default = 50,
+    page = TYLPerformance,
+    translation = TYL_optimizationRadius,
+}
+
+option TYL.generationSpeed
+{
+    type = enum,
+    numValues = 5,
+    default = 3,
+    page = TYLPerformance,
+    translation = TYL_generationSpeed,
+    valueTranslation = TYL_GenerationSpeed_Values,
+}
+
+option TYL.targetFPS
+{
+    type = enum,
+    numValues = 4,
+    default = 3,
+    page = TYLPerformance,
+    translation = TYL_targetFPS,
+    valueTranslation = TYL_TargetFPS_Values,
+}
+
+option TYL.catchUp
+{
+    type = boolean,
+    default = true,
+    page = TYLPerformance,
+    translation = TYL_catchUp,
+}
+
+option TYL.serverBudgetMs
+{
+    type = integer,
+    min = 0,
+    max = 50,
+    default = 0,
+    page = TYLPerformance,
+    translation = TYL_serverBudgetMs,
+}
+
+option TYL.verticalRadius
+{
+    type = integer,
+    min = 0,
+    max = 10,
+    default = 2,
+    page = TYLPerformance,
+    translation = TYL_verticalRadius,
+}
+
+option TYL.perfSummary
+{
+    type = boolean,
+    default = true,
+    page = TYLPerformance,
+    translation = TYL_perfSummary,
+}
+
+option TYL.perfLog
+{
+    type = boolean,
+    default = false,
+    page = TYLPerformance,
+    translation = TYL_perfLog,
+}
+
+option TYL.perfMarkers
+{
+    type = boolean,
+    default = false,
+    page = TYLPerformance,
+    translation = TYL_perfMarkers,
+}
+
+option TYL.enableTrees
+{
+    type = enum,
+    numValues = 3,
+    default = 1,
+}
+
+option TYL.enableBushes
+{
+    type = enum,
+    numValues = 3,
+    default = 1,
+}
+
+option TYL.enableGrass
+{
+    type = enum,
+    numValues = 3,
+    default = 1,
+}
+
+option TYL.enableVines
+{
+    type = enum,
+    numValues = 3,
+    default = 1,
+}
+
+option TYL.enableVineNeighbor
+{
+    type = enum,
+    numValues = 3,
+    default = 1,
+}
+
+option TYL.enableCracks
+{
+    type = enum,
+    numValues = 3,
+    default = 1,
+}
+
+option TYL.enableWalls
+{
+    type = enum,
+    numValues = 3,
+    default = 1,
+}
+
+option TYL.enableRoofs
+{
+    type = enum,
+    numValues = 3,
+    default = 1,
+}
+
+option TYL.enableGeneric
+{
+    type = enum,
+    numValues = 3,
+    default = 1,
+}
+
+option TYL.enableStories
+{
+    type = enum,
+    numValues = 3,
+    default = 1,
+}
+
+option TYL.enableBarricades
+{
+    type = enum,
+    numValues = 3,
+    default = 1,
+}
+
+option TYL.enableAnimals
+{
+    type = enum,
+    numValues = 3,
+    default = 1,
+}
+
+option TYL.enableObjectOvergrowth
+{
+    type = enum,
+    numValues = 3,
+    default = 1,
+}
+
+option TYL.optimizationPreset
+{
+    type = enum,
+    numValues = 5,
+    default = 4,
+}
+
+option TYL.treeAge
+{
+    type = enum,
+    numValues = 4,
+    default = 2,
+}
+
+option TYL.bushAge
+{
+    type = enum,
+    numValues = 4,
+    default = 2,
+}
+
+option TYL.grassAge
+{
+    type = enum,
+    numValues = 4,
+    default = 2,
+}
+
+option TYL.blendAge
+{
+    type = enum,
+    numValues = 4,
+    default = 2,
+}
