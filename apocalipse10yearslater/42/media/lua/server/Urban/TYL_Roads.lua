@@ -88,6 +88,7 @@ local function TYL_SpawnRoadEdgeCluster(square, cfg, spriteList, basePercentage,
 
             if
                 targetSquare
+                and U.TYL_CanEditAt(tx, ty, z)
                 and not TYL_HasRoom(tt)
                 and TYL_IsRoadOn(tt)
                 and not TYL_SquareHasGroundCover(targetSquare, tx, ty, z)
@@ -118,6 +119,7 @@ local function TYL_SpawnRoadEdgeCluster(square, cfg, spriteList, basePercentage,
                                 local md = targetSquare:getModData()
                                 if md and md["TYLBSEED"] ~= true then
                                     md["TYLBSEED"] = true
+                                    U.TYL_MarkEditedAt(tx, ty, z)
                                     TYL_B_OnVegetationChanged(tx, ty, z)
                                 end
                             end

@@ -1,3 +1,4 @@
+local Progress = require("Core/TYL_DecayProgress")
 local M = {}
 
 local TYL_C = require("Core/TYL_Cache")
@@ -42,7 +43,6 @@ if TYL_DATA and TYL_DATA.BUILD_ID ~= "4a3cc84b" then
     print("TYL: WARNING - TYL_Ruleset.lua and TYL_Data.lua come from different packages - mixed mod files, reinstall all files of one package")
 end
 local TYL_DirtyTile = U.TYL_DirtyTile
-local TYL_DirtyTileAt = U.TYL_DirtyTileAt
 local TYL_FindNearbyBush = Cluster.TYL_FindNearbyBush
 local TYL_FindNearestOpening = Interior.TYL_FindNearestOpening
 local TYL_Floor = U.TYL_Floor
@@ -661,10 +661,10 @@ return M
 end)()
 
 TYL_C.STAGE_NAMES = { "vegfix", "nature", "objects", "damaged", "barricades", "overgrowth", "blend" }
-local function TYL_RunStage(name, fn, square, cfg, x, y, z)
+local function TYL_RunStage(name, fn, square, cfg, x, y, z, part)
     local sm = TYL_C.stageMs
     local t0 = sm and TYL_NowMs() or 0
-    local ok, err = pcall(fn, square, cfg, x, y, z)
+    local ok, err = pcall(fn, square, cfg, x, y, z, part)
     if sm then
         sm[name] = (sm[name] or 0) + (TYL_NowMs() - t0)
     end
@@ -742,6 +742,7 @@ local function TYL_SpawnAnimalNow(x, y, z, animalType, breed, entry, validDefs)
             end
         end
         if okAdd then
+            U.TYL_RecordEdit(x, y, z)
 
             if not TYL_C.animalSpawned then
                 TYL_C.animalSpawned = true
@@ -752,12 +753,73 @@ local function TYL_SpawnAnimalNow(x, y, z, animalType, breed, entry, validDefs)
         end
     end
 end
-TYL_C.heavyRun = TYL_C.heavyRun or {}
-TYL_C.heavyRun.animal = function(j)
-    TYL_SpawnAnimalNow(j.x, j.y, j.z, j.animalType, j.breed, j.entry, j.validDefs)
+
+local function TYL_StorySquareContents(square)
+    local contents = {}
+    for _, list in ipairs({square:getObjects(), square:getMovingObjects(), square:getStaticMovingObjects()}) do
+        for i = 0, list:size() - 1 do
+            local object = list:get(i)
+            contents[#contents + 1] = object
+            contents[#contents + 1] = object:getSpriteName() or false
+        end
+    end
+    return contents
 end
 
-local function TYL_ProcessSquareNature(square, cfg, px, py, pz)
+local function TYL_RunZoneStory(rzs, zone, square, x, y, z)
+    local cell = TYL_C.cell
+    -- Include neighboring tiles used by story props such as tents.
+    local pad = 4
+    local minX, minY = math.floor(zone:getX()) - pad, math.floor(zone:getY()) - pad
+    local maxX, maxY = minX + zone:getWidth() + 2 * pad, minY + zone:getHeight() + 2 * pad
+    local footprint = {}
+    for ty = minY, maxY do
+        for tx = minX, maxX do
+            local target = cell:getGridSquare(tx, ty, z)
+            if not target or not U.TYL_CanEditAt(tx, ty, z) then return end
+            footprint[#footprint + 1] = {square = target, contents = TYL_StorySquareContents(target)}
+        end
+    end
+
+    local seenVehicles = {}
+    local vehicles = cell:getVehicles()
+    local it = vehicles:iterator()
+    while it:hasNext() do seenVehicles[it:next()] = true end
+
+    local ok, err = pcall(function()
+        local objects = TYL_ObjListAt(square, x, y, z)
+        for i = objects.n, 1, -1 do
+            local object = objects[i]
+            if object and object:getProperties() and object:getProperties():has(IsoFlagType.canBeRemoved) then
+                TYL_SafeRemoveObject(square, object, x, y, z)
+            end
+        end
+        rzs:randomizeZoneStory(zone)
+    end)
+
+    for i = 1, #footprint do
+        local entry = footprint[i]
+        local target = entry.square
+        local before, after = entry.contents, TYL_StorySquareContents(target)
+        local changed = #before ~= #after
+        if not changed then
+            for j = 1, #before do
+                if before[j] ~= after[j] then changed = true; break end
+            end
+        end
+        if changed then U.TYL_MarkEditedAt(target:getX(), target:getY(), target:getZ()) end
+    end
+    it = vehicles:iterator()
+    while it:hasNext() do
+        local vehicle = it:next()
+        if not seenVehicles[vehicle] then
+            U.TYL_RecordEdit(math.floor(vehicle:getX()), math.floor(vehicle:getY()), math.floor(vehicle:getZ()))
+        end
+    end
+    if not ok then error(err, 0) end
+end
+
+local function TYL_ProcessSquareNature(square, cfg, px, py, pz, part)
     if not square then
         return
     end
@@ -766,15 +828,15 @@ local function TYL_ProcessSquareNature(square, cfg, px, py, pz)
     local x = px or square:getX()
     local y = py or square:getY()
     local terrain = TYL_TerrainAt(square, x, y, z)
-    local isRoad = false
+    local isRoad = TYL_ZInLimit(z, TYL_DATA.VEHICLES_MAX_Z) and TYL_IsRoadOn(terrain)
 
-    if TYL_ZInLimit(z, TYL_DATA.VEHICLES_MAX_Z) then
-        isRoad = TYL_IsRoadOn(terrain)
+    if part == "vehicle" then
+        if isRoad then TYL_ProcessSquareVehicles(square, cfg, x, y, z) end
+        return
+    end
 
-        if isRoad then
-            TYL_ProcessSquareVehicles(square, cfg, x, y, z)
-        end
-
+    if part == "animal" then
+        if not TYL_ZInLimit(z, TYL_DATA.VEHICLES_MAX_Z) then return end
         if cfg.optimization.animals and cfg.animalsPercentage >= TYL_Random(random_instance, 1, 500) then
             if TYL_Random(random_instance, 1, 20) == 1 and square:isOutside() then
                 local validDefs = TYL_GetValidAnimalDefs()
@@ -794,8 +856,7 @@ local function TYL_ProcessSquareNature(square, cfg, px, py, pz)
                         local animalType = entry.animalType
 
                         if okBreed and breed and TYL_ToString(breed) ~= "null" and animalType then
-                            TYL_C.HeavyPush({ kind = "animal", x = x, y = y, z = z, animalType = animalType,
-                                breed = breed, entry = entry, validDefs = validDefs })
+                            TYL_SpawnAnimalNow(x, y, z, animalType, breed, entry, validDefs)
                         end
                     end
                 end
@@ -803,7 +864,7 @@ local function TYL_ProcessSquareNature(square, cfg, px, py, pz)
         end
     end
 
-    if TYL_CheckSquareOn(terrain) and TYL_Solid(terrain) then
+    if part == "clusters" and TYL_CheckSquareOn(terrain) and TYL_Solid(terrain) then
         if isRoad then
 
             if
@@ -876,13 +937,15 @@ local function TYL_ProcessSquareNature(square, cfg, px, py, pz)
         end
     end
 
+    if part == "animal" or part == "clusters" then return end
+
     if TYL_CheckWaterOn(terrain) then
         if TYL_Solid(terrain) then
             local currentFloorTile = terrain.name
 
             local isInterior = not TYL_Outside(terrain) or TYL_HasRoom(terrain)
 
-            if (z == 0 and not isRoad) or z ~= 0 then
+            if part == "cover" and ((z == 0 and not isRoad) or z ~= 0) then
 
                 if not isInterior and currentFloorTile then
                     local pressure = TYL_VegetationPressure(square, x, y, z)
@@ -925,10 +988,11 @@ local function TYL_ProcessSquareNature(square, cfg, px, py, pz)
                     end
                 end
             end
-            if cfg.bushesIndoor and cfg.optimization.bushes then
+            if part == "cover" and cfg.bushesIndoor and cfg.optimization.bushes then
                 TYL_SpawnBushIndoorRoof(square, cfg, x, y, z)
             end
 
+            if part == "cover" then return end
             local currentTrashChance = TYL_ToNumber(cfg.trashPercentage) or 0
 
             local isUrban = false
@@ -961,7 +1025,7 @@ local function TYL_ProcessSquareNature(square, cfg, px, py, pz)
             currentTrashChance = TYL_ToNumber(currentTrashChance) or 0
 
             if
-                TYL_ZInVerticalRange(z, TYL_DATA.TRASH_MAX_Z)
+                part == "clutter" and TYL_ZInVerticalRange(z, TYL_DATA.TRASH_MAX_Z)
                 and currentTrashChance > 0
                 and currentTrashChance >= TYL_Random(random_instance, 1, 101)
             then
@@ -977,8 +1041,7 @@ local function TYL_ProcessSquareNature(square, cfg, px, py, pz)
 
                         local newSprite = IsoObject.new((TYL_C.cell or TYL_C.apiCell()), square, spriteType)
 
-                        if newSprite then
-                            TYL_AddObject(square, newSprite, x, y, z)
+                        if newSprite and TYL_AddObject(square, newSprite, x, y, z) then
                             if U.TYL_InteractiveSprite(spriteType) then
                                 square:RecalcProperties()
                             end
@@ -988,7 +1051,7 @@ local function TYL_ProcessSquareNature(square, cfg, px, py, pz)
                 end
             end
 
-            if cfg.optimization.stories and TYL_ZInLimit(z, TYL_DATA.STORIES_MAX_Z) then
+            if part == "story" and cfg.optimization.stories and TYL_ZInLimit(z, TYL_DATA.STORIES_MAX_Z) then
                 if cfg.storiesPercentage >= TYL_Random(random_instance, 1, 1001) then
                     if TYL_Random(random_instance, 0, 200) == 1 then
                         local zone = square:getZone()
@@ -999,20 +1062,6 @@ local function TYL_ProcessSquareNature(square, cfg, px, py, pz)
                             local rzs = getWorld():getRandomizedZoneList():get(storyName)
 
                             if zone and squareChunk and rzs then
-                                local objects = TYL_ObjListAt(square, x, y, z)
-
-                                for i = objects.n, 1, -1 do
-                                    local object = objects[i]
-
-                                    if
-                                        object
-                                        and object:getProperties()
-                                        and object:getProperties():has(IsoFlagType.canBeRemoved)
-                                    then
-                                        TYL_SafeRemoveObject(square, object, x, y, z)
-                                    end
-                                end
-
                                 local storyZone =
                                     Zone.new("debugstoryzone", "debugstoryzone", x - 20, y - 20, z, x + 20, y + 20)
 
@@ -1023,7 +1072,7 @@ local function TYL_ProcessSquareNature(square, cfg, px, py, pz)
                                 storyZone:setW(rzs:getMinimumWidth() + 2)
                                 storyZone:setH(rzs:getMinimumHeight() + 2)
 
-                                rzs:randomizeZoneStory(storyZone)
+                                TYL_RunZoneStory(rzs, storyZone, square, x, y, z)
                             end
                         end
                     end
@@ -1079,13 +1128,7 @@ local function TYL_ProcessSquareObjects(square, cfg, px, py, pz)
                 and SQ.isTileInArray(spriteName, TYL_DATA.roof_top)
                 and cfg.roofPercentage >= TYL_Random(random_instance, 1, 101)
             then
-                pcall(function()
-                    sledgeDestroy(obj)
-                end)
-
-                TYL_DirtyTileAt(x, y, sqZ)
-
-                if TYL_Random(random_instance, 1, 100) <= 80 then
+                if TYL_SafeRemoveObject(square, obj, x, y, sqZ) and TYL_Random(random_instance, 1, 100) <= 80 then
                     TYL_PlaceObject(
                         square,
                         TYL_DATA.roof_destroy[TYL_Random(random_instance, 1, #TYL_DATA.roof_destroy + 1)],
@@ -1124,6 +1167,7 @@ local function TYL_ProcessSquareObjects(square, cfg, px, py, pz)
                         end
                         att:add(overlay:newInstance())
 
+                        U.TYL_MarkEditedAt(x, y, sqZ)
                         obj:transmitUpdatedSpriteToClients()
                         obj:transmitModData()
 
@@ -1149,6 +1193,7 @@ local function TYL_ProcessSquareObjects(square, cfg, px, py, pz)
                         end
                         att:add(overlay:newInstance())
 
+                        U.TYL_MarkEditedAt(x, y, sqZ)
                         obj:transmitUpdatedSpriteToClients()
                         obj:transmitModData()
 
@@ -1213,132 +1258,44 @@ local RecGen = {
 M.RecGen = RecGen
 M.Rec = Rec
 
-local function TYL_ProcessLoadedSquare(square, cfg, force, sx, sy, sz)
-    if isClient() or not square then
-        return false
+-- Each stage is a synchronous unit. BPLib resumes at the next boundary on a later update.
+local decayStages = {
+    {"vehicles", TYL_ProcessSquareNature, "vehicle"},
+    {"animals", TYL_ProcessSquareNature, "animal"},
+    {"clusters", TYL_ProcessSquareNature, "clusters"},
+    {"ground cover", TYL_ProcessSquareNature, "cover"},
+    {"clutter", TYL_ProcessSquareNature, "clutter"},
+    {"stories", TYL_ProcessSquareNature, "story"},
+    {"objects", TYL_ProcessSquareObjects},
+    {"damaged", TYL_ProcessSquareDamagedObjects},
+    {"barricades", TYL_ProcessSquareBarricades},
+    {"overgrowth", TYL_ProcessSquareOvergrowth},
+}
+
+function M.TYL_DecayStep(square, cfg, state)
+    if isClient() then return true end
+    local x, y, z = state.x, state.y, state.z
+    local stamp = Progress.read(square)
+    if stamp == Progress.COMPLETE then return true end
+
+    local step = Progress.lastStage(stamp) + 1
+    if step > #decayStages then step = 1 end
+    local stage = decayStages[step]
+    local disabled = (stage[1] == "barricades" and (not cfg.optimization.barricades or cfg.viewpointCompatibility))
+        or (stage[1] == "overgrowth" and (not cfg.optimization.overgrowth or cfg.viewpointCompatibility))
+    local succeeded = disabled or TYL_RunStage(stage[1], stage[2], square, cfg, x, y, z, stage[3])
+    TYL_C.stats.drained = TYL_C.stats.drained + 1
+
+    if step == #decayStages then
+        -- Completing a pass is bookkeeping, including a pass that made no edits.
+        Progress.finish(square)
+        TYL_C.stats.tiles = TYL_C.stats.tiles + 1
+        return true
     end
 
-    local x = sx or square:getX()
-    local y = sy or square:getY()
-    local z = sz or square:getZ()
-
-    local key = TYL_TileKey(x, y, z)
-
-    if TYL_C.doneTiles[key] then
-        TYL_C.stats.skipped = TYL_C.stats.skipped + 1
-        return false
-    end
-
-    local modData = square:getModData()
-
-    if modData["TYLVEG"] or modData["TYLOWN"] ~= nil then
-        TYL_RunStage("vegfix", VegFix.TYL_VF_MigrateSquare, square, nil, x, y, z)
-    end
-
-    if modData["TYLHOLD"] ~= nil and not (TYL_C.hold and TYL_C.hold[key]) then
-        TYL_C.stats.holdRestored = (TYL_C.stats.holdRestored or 0) + U.TYL_HoldRestore(square, x, y, z)
-    end
-
-    if modData["TYLVEG"] then
-        if TYL_C.hold and TYL_C.hold[key] then
-            U.TYL_HoldFlushAt(x, y, z)
-        end
-        if modData["TYLBMIG"] == nil and cfg and cfg.blendEnabled then
-            modData["TYLBMIG"] = true
-
-            if TYL_B_MigrateSealedSquare(square, x, y, z) then
-                TYL_C.stats.migrated = (TYL_C.stats.migrated or 0) + 1
-            end
-        end
-
-        if cfg and cfg.blendEnabled and (modData["TYLBMIGV"] or 0) < TYL_B_PATTERN_VERSION then
-            modData["TYLBMIGV"] = TYL_B_PATTERN_VERSION
-
-            if modData["TYLBBLEND"] ~= nil or modData["TYLBFULL"] ~= nil or modData["TYLBFLOOR"] ~= nil
-                or (VB.TYL_B_NeedsRepaint and VB.TYL_B_NeedsRepaint(square)) then
-                VB.TYL_B_InvalidateForMigration(x, y, z)
-                TYL_C.stats.migrated = (TYL_C.stats.migrated or 0) + 1
-            end
-        end
-
-        local okE, ce = pcall(Rec.CurrentEpoch)
-        if not okE then ce = nil end
-        if ce and modData["TYLVC"] ~= ce then
-            local ok, err = pcall(Rec.Reconcile, square, modData, x, y, z, cfg, RecGen)
-            if not ok then
-                TYL_C.stats.reconcileFails = (TYL_C.stats.reconcileFails or 0) + 1
-                if TYL_C.stats.reconcileFails <= 5 then
-                    print("TYL: reconcile failure at " .. x .. "," .. y .. "," .. z .. " - " .. tostring(err))
-                end
-                modData["TYLVC"] = ce
-            end
-        end
-
-        TYL_MarkTileDone(key)
-        TYL_C.stats.skipped = TYL_C.stats.skipped + 1
-        return false
-    end
-
-    if not force then
-        local inRange
-
-        if sx ~= nil and sy ~= nil then
-            inRange = TYL_IsXYInRange(sx, sy, cfg.optimization.radius)
-        else
-            inRange = TYL_IsSquareInRange(square, cfg.optimization.radius)
-        end
-
-        if not inRange then
-            TYL_C.stats.deferred = TYL_C.stats.deferred + 1
-            return false, true
-        end
-    end
-
-    local before = TYL_C.mutations
-    TYL_C.holdOn = cfg.blendEnabled == true
-
-    TYL_RunStage("nature", TYL_ProcessSquareNature, square, cfg, x, y, z)
-
-    TYL_RunStage("objects", TYL_ProcessSquareObjects, square, cfg, x, y, z)
-
-    TYL_RunStage("damaged", TYL_ProcessSquareDamagedObjects, square, cfg, x, y, z)
-
-    if cfg.optimization.barricades and not cfg.viewpointCompatibility then
-        TYL_RunStage("barricades", TYL_ProcessSquareBarricades, square, cfg, x, y, z)
-    end
-
-    if cfg.optimization.overgrowth and not cfg.viewpointCompatibility then
-        TYL_RunStage("overgrowth", TYL_ProcessSquareOvergrowth, square, cfg, x, y, z)
-    end
-
-    TYL_C.holdOn = false
-
-    if TYL_C.mutations ~= before then
-        TYL_RunStage("blend", TYL_B_OnSquareProcessed, square, cfg, x, y, z)
-        TYL_C.stats.generated = TYL_C.stats.generated + 1
-    end
-
-    TYL_C.stats.tiles = TYL_C.stats.tiles + 1
-
-    modData["TYLVEG"] = true
-    modData["TYLVEGP"] = nil
-    modData["TYLVF"] = VegFix.VERSION
-    pcall(Rec.OnSealed, square, modData)
-    TYL_MarkTileDone(key)
-
-    if isServer() then
-        square:transmitModdata()
-
-        local p = TYL_C.perf
-        if p.on and p.w then
-            p.w.sealed = p.w.sealed + 1
-            p.w.tx = p.w.tx + 1
-        end
-    end
-
-    return true
+    -- A failed stage may already have applied edits. Resume at the next stage.
+    Progress.writeStage(square, step)
+    return not succeeded
 end
-
-M.TYL_ProcessLoadedSquare = TYL_ProcessLoadedSquare
 
 return M

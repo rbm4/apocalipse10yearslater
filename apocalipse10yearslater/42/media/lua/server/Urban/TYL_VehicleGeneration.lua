@@ -20,6 +20,7 @@ local function TYL_SpawnVehicleNow(j)
     end
     local vehicle = addVehicleDebug(j.vtype, IsoDirections[j.vdir], nil, square)
     if vehicle then
+        U.TYL_MarkEditedAt(j.x, j.y, j.z)
         vehicle:setRust(1.0)
         local sides, blood = TYL_DATA.vehiculeSide, j.blood
         if sides and blood then
@@ -32,8 +33,6 @@ local function TYL_SpawnVehicleNow(j)
         end
     end
 end
-TYL_C.heavyRun = TYL_C.heavyRun or {}
-TYL_C.heavyRun.vehicle = TYL_SpawnVehicleNow
 
 local function TYL_ProcessSquareVehicles(square, cfg, x, y, z)
     if not square or not cfg then
@@ -52,7 +51,7 @@ local function TYL_ProcessSquareVehicles(square, cfg, x, y, z)
                         blood[i] = TYL_RandomFloat(random_instance, 0.0, 1.0)
                     end
                 end
-                TYL_C.HeavyPush({ kind = "vehicle", x = x or square:getX(), y = y or square:getY(),
+                TYL_SpawnVehicleNow({ x = x or square:getX(), y = y or square:getY(),
                     z = z or square:getZ(), vtype = TYL_ToString(vehicleType), vdir = vehicleDirection, blood = blood })
             end
         end

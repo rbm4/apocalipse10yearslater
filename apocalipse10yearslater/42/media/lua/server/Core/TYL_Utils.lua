@@ -1,3 +1,4 @@
+local Progress = require("Core/TYL_DecayProgress")
 local TYL_C = require("Core/TYL_Cache")
 local Cfg = require("Core/TYL_Data")
 
@@ -290,6 +291,29 @@ local function TYL_DirtyTileAt(x, y, z)
     TYL_C.mutations = TYL_C.mutations + 1
 end
 
+local function TYL_CanEditAt(x, y, z)
+    return not isClient() and (not TYL_C.decayCanEdit or TYL_C.decayCanEdit(x, y, z))
+end
+
+local function TYL_RecordEdit(x, y, z)
+    if isClient() then return end
+    local footprint = TYL_C.decayFootprint
+    if footprint then
+        local key = x .. ":" .. y .. ":" .. z
+        if not footprint[key] then footprint[key] = {x = x, y = y, z = z} end
+    end
+    if z ~= 0 then
+        local cell = TYL_C.cell or TYL_C.apiCell()
+        local square = cell and cell:getGridSquare(x, y, z)
+        if square then Progress.preserve(square) end
+    end
+end
+
+local function TYL_MarkEditedAt(x, y, z)
+    TYL_RecordEdit(x, y, z)
+    TYL_DirtyTileAt(x, y, z)
+end
+
 local function TYL_DirtyTile(square)
     if not square then
         return
@@ -553,6 +577,8 @@ local function TYL_AddObject(square, obj, px, py, pz)
     if not square or not obj then
         return false
     end
+    local x, y, z = px or square:getX(), py or square:getY(), pz or square:getZ()
+    if not TYL_CanEditAt(x, y, z) then return false end
     if TYL_C.vegGate and TYL_C.vegGateChecked ~= obj then
         local okN, nm = pcall(obj.getSpriteName, obj)
         if okN and TYL_VegBlocked(square, nm, px, py, pz) then
@@ -586,11 +612,7 @@ local function TYL_AddObject(square, obj, px, py, pz)
     perfEngIn()
     add(square, obj)
     perfEngOut()
-    if px then
-        TYL_DirtyTileAt(px, py, pz)
-    else
-        TYL_DirtyTile(square)
-    end
+    TYL_MarkEditedAt(x, y, z)
 
     TYL_C.spawnedObjects = TYL_C.spawnedObjects + 1
     local onPlaced = TYL_C.onPlaced
@@ -609,6 +631,8 @@ local function TYL_AddTileObject(square, obj, px, py, pz)
     if not square or not obj then
         return false
     end
+    local x, y, z = px or square:getX(), py or square:getY(), pz or square:getZ()
+    if not TYL_CanEditAt(x, y, z) then return false end
     if TYL_C.vegGate and TYL_C.vegGateChecked ~= obj then
         local okN, nm = pcall(obj.getSpriteName, obj)
         if okN and TYL_VegBlocked(square, nm, px, py, pz) then
@@ -628,11 +652,7 @@ local function TYL_AddTileObject(square, obj, px, py, pz)
     perfEngIn()
     add(square, obj)
     perfEngOut()
-    if px then
-        TYL_DirtyTileAt(px, py, pz)
-    else
-        TYL_DirtyTile(square)
-    end
+    TYL_MarkEditedAt(x, y, z)
 
     TYL_C.spawnedObjects = TYL_C.spawnedObjects + 1
     local onPlaced = TYL_C.onPlaced
@@ -741,21 +761,23 @@ local function TYL_PlaceObject(square, spriteName, px, py, pz)
         return nil
     end
 
+    local added
     local overlay = TYL_C.grassOverlaySet
 
     TYL_C.vegGateChecked = obj
     if overlay and overlay[spriteName] then
-        TYL_AddTileObject(square, obj, px, py, pz)
+        added = TYL_AddTileObject(square, obj, px, py, pz)
     else
-        TYL_AddObject(square, obj, px, py, pz)
+        added = TYL_AddObject(square, obj, px, py, pz)
 
-        if TYL_InteractiveSprite(spriteName) and square.RecalcProperties then
+        if added and TYL_InteractiveSprite(spriteName) and square.RecalcProperties then
             pcall(function()
                 square:RecalcProperties()
             end)
         end
     end
     TYL_C.vegGateChecked = nil
+    if not added then return nil end
 
     if not (TYL_C.holdObj and TYL_C.holdObj[obj]) then
         obj:transmitCompleteItemToClients()
@@ -764,12 +786,12 @@ local function TYL_PlaceObject(square, spriteName, px, py, pz)
 end
 
 local function TYL_Tx(obj)
-    if obj and not (TYL_C.holdObj and TYL_C.holdObj[obj]) then
+    if obj and obj:getObjectIndex() >= 0 and not (TYL_C.holdObj and TYL_C.holdObj[obj]) then
         obj:transmitCompleteItemToClients()
     end
 end
 local function TYL_TxMd(obj)
-    if obj and not (TYL_C.holdObj and TYL_C.holdObj[obj]) then
+    if obj and obj:getObjectIndex() >= 0 and not (TYL_C.holdObj and TYL_C.holdObj[obj]) then
         obj:transmitModData()
     end
 end
@@ -810,6 +832,7 @@ local function HoldPut(square, obj, kind, x, y, z, at)
     if odTouch then
         pcall(odTouch, square, obj)
     end
+    TYL_MarkEditedAt(x, y, z)
     obj:transmitCompleteItemToClients()
 end
 
@@ -1205,65 +1228,37 @@ local function TYL_Hash2D(x, y, seed)
 end
 
 local function TYL_SafeRemoveObject(square, obj, px, py, pz)
-    if not square or not obj then
-        return false
-    end
+    if not square or not obj or not square:getObjects():contains(obj) then return false end
+    local x, y, z = px or square:getX(), py or square:getY(), pz or square:getZ()
+    if not TYL_CanEditAt(x, y, z) then return false end
 
-    local transmitRemove = square.transmitRemoveItemFromSquare
-    if transmitRemove then
-        perfEngIn()
-        pcall(transmitRemove, square, obj)
-        perfEngOut()
-    end
-
-    if px then
-        TYL_DirtyTileAt(px, py, pz)
-    else
-        TYL_DirtyTile(square)
-    end
-
-    local list
-
-    if px then
-        list = TYL_ObjListAt(square, px, py, pz)
-    else
-        list = TYL_ObjList(square)
-    end
-    local stillPresent = false
-    for i = 1, list.n do
-        if list[i] == obj then
-            stillPresent = true
-            break
+    local affected = {}
+    if obj:getSpriteGrid() then
+        local parts = obj:getSpriteGridObjectsExcludingSelf(ArrayList.new())
+        for i = 0, parts:size() - 1 do
+            local part = parts:get(i)
+            local partSquare = part:getSquare()
+            if partSquare then
+                if not TYL_CanEditAt(partSquare:getX(), partSquare:getY(), partSquare:getZ()) then
+                    return false
+                end
+                affected[#affected + 1] = {part, partSquare}
+            end
         end
     end
 
-    if not stillPresent then
-        return true
-    end
-
-    local removeTile = square.RemoveTileObject
-    if removeTile then
-        perfEngIn()
-        pcall(removeTile, square, obj)
-        perfEngOut()
-    end
-    if px then
-        TYL_DirtyTileAt(px, py, pz)
-    else
-        TYL_DirtyTile(square)
-    end
-
-    if px then
-        list = TYL_ObjListAt(square, px, py, pz)
-    else
-        list = TYL_ObjList(square)
-    end
-    for i = 1, list.n do
-        if list[i] == obj then
-            return false
+    perfEngIn()
+    local ok = pcall(square.transmitRemoveItemFromSquare, square, obj)
+    perfEngOut()
+    local removed = not square:getObjects():contains(obj)
+    if removed then TYL_MarkEditedAt(x, y, z) end
+    for i = 1, #affected do
+        local part, partSquare = affected[i][1], affected[i][2]
+        if not partSquare:getObjects():contains(part) then
+            TYL_MarkEditedAt(partSquare:getX(), partSquare:getY(), partSquare:getZ())
         end
     end
-    return true
+    return ok and removed
 end
 
 M.SQ = SQ
@@ -1280,6 +1275,9 @@ M.TYL_Clamped = TYL_Clamped
 M.TYL_ClearTickCaches = TYL_ClearTickCaches
 M.TYL_DirtyTile = TYL_DirtyTile
 M.TYL_DirtyTileAt = TYL_DirtyTileAt
+M.TYL_CanEditAt = TYL_CanEditAt
+M.TYL_MarkEditedAt = TYL_MarkEditedAt
+M.TYL_RecordEdit = TYL_RecordEdit
 M.TYL_Floor = TYL_Floor
 M.TYL_HasRoom = TYL_HasRoom
 M.TYL_Hash2D = TYL_Hash2D

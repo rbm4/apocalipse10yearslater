@@ -154,9 +154,9 @@ local function TYL_SyncOpeningSquare(square, obj, px, py, pz)
     end
 
     if px then
-        TYL_DirtyTileAt(px, py, pz)
+        U.TYL_MarkEditedAt(px, py, pz)
     else
-        TYL_DirtyTile(square)
+        U.TYL_MarkEditedAt(square:getX(), square:getY(), square:getZ())
     end
 end
 
@@ -290,7 +290,9 @@ local function TYL_ProcessFenceDamage(square, obj, cfg, px, py, pz)
     end
 
     if direction then
-        brokenFences:destroyFence(obj, direction)
+        -- The native destroyFence cascades through adjacent already-damaged fences.
+        brokenFences:setDestroyed(obj)
+        U.TYL_MarkEditedAt(px or square:getX(), py or square:getY(), pz or square:getZ())
         TYL_RemoveVinesFromBrokenFence(square, px, py, pz)
         return true
     end
@@ -414,6 +416,28 @@ local function TYL_ProcessRuinedWindowDoor(square, obj, cfg, px, py, pz)
             end
         end)
 
+        local parts = {obj}
+        if ddIdx >= 0 then
+            for i = 1, 4 do
+                local part = IsoDoor.getDoubleDoorObject(obj, i)
+                if part and part ~= obj then parts[#parts + 1] = part end
+            end
+        elseif gdIdx >= 0 then
+            parts = {}
+            local part = IsoDoor.getGarageDoorFirst(obj)
+            while part do
+                parts[#parts + 1] = part
+                part = IsoDoor.getGarageDoorNext(part)
+            end
+        end
+        local affected = {}
+        for i = 1, #parts do
+            local part = parts[i]
+            local sq = part:getSquare()
+            if not sq or not U.TYL_CanEditAt(sq:getX(), sq:getY(), sq:getZ()) then return false end
+            affected[i] = sq
+        end
+
         local ok = false
 
         if ddIdx >= 0 and IsoDoor.destroyDoubleDoor then
@@ -441,8 +465,14 @@ local function TYL_ProcessRuinedWindowDoor(square, obj, cfg, px, py, pz)
             return false
         end
 
+        for i = 1, #parts do
+            local sq = affected[i]
+            if not sq:getObjects():contains(parts[i]) then
+                U.TYL_MarkEditedAt(sq:getX(), sq:getY(), sq:getZ())
+            end
+        end
         TYL_SyncDoorArea(square, px, py, pz)
-        TYL_SyncOpeningSquare(square, obj, px, py, pz)
+        TYL_SyncOpeningSquare(square, nil, px, py, pz)
         if TYL_C.blendOpened then
             TYL_C.blendOpened(square, px or square:getX(), py or square:getY(), pz or square:getZ())
         end
@@ -476,22 +506,25 @@ local function TYL_ProcessBarricade(square, obj, cfg)
         return false
     end
 
+    local opposite = obj:getOppositeSquare()
+    if opposite and not U.TYL_CanEditAt(opposite:getX(), opposite:getY(), opposite:getZ()) then return false end
+
     if TYL_InstanceOf(obj, "IsoWindow") then
         obj:addBarricadesDebug(TYL_Random(random_instance, 2, 5), TYL_Random(random_instance, 0, 5) == 0)
     elseif TYL_InstanceOf(obj, "IsoDoor") then
         obj:addRandomBarricades()
     end
 
-    if isServer() then
-        local sent = {}
-        for _, getter in ipairs({ "getBarricadeOnSameSquare", "getBarricadeOnOppositeSquare" }) do
-            local fn = obj[getter]
-            if fn then
-                local okB, b = pcall(fn, obj)
-                if okB and b ~= nil and not sent[b] and b.transmitCompleteItemToClients then
-                    sent[b] = true
-                    pcall(b.transmitCompleteItemToClients, b)
-                end
+    local sent = {}
+    for _, getter in ipairs({ "getBarricadeOnSameSquare", "getBarricadeOnOppositeSquare" }) do
+        local fn = obj[getter]
+        if fn then
+            local okB, b = pcall(fn, obj)
+            if okB and b and not sent[b] then
+                sent[b] = true
+                local sq = b:getSquare()
+                if sq then U.TYL_MarkEditedAt(sq:getX(), sq:getY(), sq:getZ()) end
+                if isServer() then pcall(b.transmitCompleteItemToClients, b) end
             end
         end
     end
@@ -534,6 +567,7 @@ local function TYL_ProcessDamagedObject(square, obj, cfg)
     local damagePercent = TYL_Random(random_instance, 25, 90)
 
     obj:setHealth(maxHealth * (1 - damagePercent / 100))
+    U.TYL_MarkEditedAt(square:getX(), square:getY(), square:getZ())
 
     obj:transmitUpdatedSpriteToClients()
 
@@ -547,11 +581,11 @@ local function TYL_ProcessGenericObject(square, obj, px, py, pz)
         return false
     end
 
-    TYL_SafeRemoveObject(square, obj, px, py, pz)
+    if not TYL_SafeRemoveObject(square, obj, px, py, pz) then return false end
 
     local replacement = IsoObject.new((TYL_C.cell or TYL_C.apiCell()), square, TYL_ToString(textureName))
 
-    TYL_AddObject(square, replacement, px, py, pz)
+    if not TYL_AddObject(square, replacement, px, py, pz) then return false end
 
     local custom = TYL_DATA.customName[TYL_ToString(textureName)]
 

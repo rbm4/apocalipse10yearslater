@@ -3,7 +3,7 @@ local M = {}
 local TYL_C = require("Core/TYL_Cache")
 local U = require("Core/TYL_Utils")
 
-local TYL_DirtyTileAt = U.TYL_DirtyTileAt
+local TYL_MarkEditedAt = U.TYL_MarkEditedAt
 local TYL_InstanceOf = U.TYL_InstanceOf
 local TYL_StartsWith = U.TYL_StartsWith
 local TYL_ToNumber = U.TYL_ToNumber
@@ -101,7 +101,7 @@ end
 
 function M.TYL_ER_ClaimExisting(square, obj, kind, px, py, pz, options)
     if not square or not obj or (kind ~= "tree" and kind ~= "bush") then return nil end
-    if isClient and isClient() then return nil end
+    if not U.TYL_CanEditAt(px or square:getX(), py or square:getY(), pz or square:getZ()) then return nil end
 
     local category = TYL_ER_Category(kind)
     if not category or not category.replaceExistingObject or not category.update
@@ -168,13 +168,14 @@ function M.TYL_ER_ClaimExisting(square, obj, kind, px, py, pz, options)
         md.TYLBush = true
     end
     local x, y, z = px or square:getX(), py or square:getY(), pz or square:getZ()
-    TYL_DirtyTileAt(x, y, z)
+    TYL_MarkEditedAt(x, y, z)
     TYL_C.stats.erosionClaimed = (TYL_C.stats.erosionClaimed or 0) + 1
     return managed
 end
 
 function M.TYL_ER_Place(square, obj, kind, px, py, pz, options)
     if not square or not obj then return nil end
+    if not U.TYL_CanEditAt(px or square:getX(), py or square:getY(), pz or square:getZ()) then return nil end
     local okAdd = square.AddTileObject and pcall(square.AddTileObject, square, obj)
     if not okAdd then return nil end
 

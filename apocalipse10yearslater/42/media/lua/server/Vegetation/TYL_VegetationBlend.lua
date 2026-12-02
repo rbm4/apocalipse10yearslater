@@ -1030,7 +1030,7 @@ function DF.DetachLegacy(floor, keepStr)
 end
 
 function DF.MigrateLegacy(square, x, y, z)
-    if isClient() or not square then
+    if not square or not U.TYL_CanEditAt(x, y, z) then
         return false
     end
     local md = nil
@@ -1151,7 +1151,7 @@ function DF.MigrateLegacy(square, x, y, z)
             pcall(function() square:transmitModdata() end)
             DF.perfTx()
         end
-        U.TYL_DirtyTileAt(x, y, z)
+        U.TYL_MarkEditedAt(x, y, z)
     end
     return changed
 end
@@ -1176,6 +1176,7 @@ end
 
 local SyncPiecesRaw
 local function SyncPieces(square, x, y, z, want, str)
+    if not U.TYL_CanEditAt(x, y, z) then return false end
     local k = KEY(x, y, z)
     local cur = TYL_C.bPlan[k]
     if cur == nil and TYL_C.bPlan0[k] == want then
@@ -1304,6 +1305,8 @@ function AT.DetachOurs(obj, names)
 end
 
 function AT.Tx(obj)
+    local square = obj:getSquare()
+    if square then U.TYL_RecordEdit(square:getX(), square:getY(), square:getZ()) end
     if isServer() then
         pcall(obj.transmitUpdatedSpriteToClients, obj)
         DF.perfTx()
@@ -1336,6 +1339,7 @@ function AT.SetMd(square, md, want)
     local wasSet = md.TYLBBLEND ~= nil
     if md.TYLBBLEND ~= newV then
         md.TYLBBLEND = newV
+        U.TYL_RecordEdit(square:getX(), square:getY(), square:getZ())
         if isServer() and wasSet ~= (newV ~= nil) then
             pcall(square.transmitModdata, square)
             DF.perfTx()
@@ -2941,6 +2945,14 @@ function DF.FinPass(o0, o1, ox, oy, cz, BASE, ST, MAT, DM)
         end
     end
 end
+function DF.DeferWindow(bx, by, z)
+    local key = KEY(bx, by, z)
+    if DF.map[key] then return end
+    if DF.n >= DF.cap then DF.map, DF.n = {}, 0 end
+    DF.map[key] = true
+    DF.n = DF.n + 1
+end
+
 local function RebuildWindow(bx, by, cz)
     if not Ready then
         return
@@ -2950,14 +2962,7 @@ local function RebuildWindow(bx, by, cz)
         return
     end
     if DF.on and DF.HaloUnloaded(bx, by) then
-        local k = KEY(bx, by, cz)
-        if not DF.map[k] then
-            if DF.n >= DF.cap then
-                DF.map, DF.n = {}, 0
-            end
-            DF.map[k] = true
-            DF.n = DF.n + 1
-        end
+        DF.DeferWindow(bx, by, cz)
         TYL_C.stats.blendDeferredEdge = (TYL_C.stats.blendDeferredEdge or 0) + 1
         return
     end
@@ -3193,6 +3198,7 @@ local function RebuildWindow(bx, by, cz)
     DF.Check()
     DF.FinPass(o0, o1, ox, oy, cz, BASE, ST, MAT, DM)
 
+    local deferredVisible = false
     for j = o0, o1 do
         for i = o0, o1 do
             local sq = SQ[j][i]
@@ -3203,14 +3209,9 @@ local function RebuildWindow(bx, by, cz)
                 local sig = wsig
                 if TopoGet(bkey, key) == sig then
                     TYL_C.stats.blendSkipped = (TYL_C.stats.blendSkipped or 0) + 1
+                elseif not U.TYL_CanEditAt(x, y, cz) then
+                    deferredVisible = true
                 else
-                    local okM, md = pcall(sq.getModData, sq)
-                    if not okM then md = nil end
-                    if md and (md.TYLBFULL ~= nil or md.TYLBFLOOR ~= nil or md.TYLBSPECK ~= nil
-                        or md.TYLBPROM ~= nil or md.TYLBMIG16 == nil) then
-                        if md then md.TYLBMIG16 = true end
-                        DF.MigrateLegacy(sq, x, y, cz)
-                    end
                     local first, pn = PlanFor(i, j, x, y, cz)
                     TYL_C.stats.blendTiles = (TYL_C.stats.blendTiles or 0) + 1
                     local code = DF.PlanCode(first, pn)
@@ -3229,6 +3230,10 @@ local function RebuildWindow(bx, by, cz)
             end
         end
         DF.Check()
+    end
+    if deferredVisible then
+        DF.DeferWindow(bx, by, cz)
+        return
     end
     DF.TopoSetBlk(bkey, wsig)
     local bad = TYL_C.topoBad
@@ -3302,7 +3307,7 @@ function DF.DropPaused()
     DF.W, DF.PX, DF.PY, DF.PZ = nil, nil, nil, nil
 end
 
-local HasDirty, FCountOf, ProcessLoads
+local HasDirty, FCountOf
 function DF.HasQueued()
     return QHead <= QTail or OHead <= OTail or HasDirty() or FCountOf() > 0 or DF.NDN > 0 or DF.PX ~= nil
 end
@@ -3470,13 +3475,8 @@ TYL_C.bDirtyN = TYL_C.bDirtyN or 0
 
 TYL_C.bDirtyH = TYL_C.bDirtyH or 1
 
-local LX, LY, LZ = {}, {}, {}
-local LHead, LTail = 1, 0
-local LOAD_CAP = 65536
-local LoadSeen = {}
-
 HasDirty = function()
-    return TYL_C.bDirtyH <= TYL_C.bDirtyN or LHead <= LTail
+    return TYL_C.bDirtyH <= TYL_C.bDirtyN
 end
 
 local DIRTY_MIN = 64
@@ -3639,8 +3639,6 @@ function DF.FlushQueue()
     DF.DropPaused()
     TYL_C.bDirtySet, TYL_C.bDirtyX, TYL_C.bDirtyY, TYL_C.bDirtyZ, TYL_C.bDirtyN = {}, {}, {}, {}, 0
     TYL_C.bDirtyH = 1
-    LX, LY, LZ, LoadSeen = {}, {}, {}, {}
-    LHead, LTail = 1, 0
 end
 
 function DF.InvalidateSigs(x, y, z)
@@ -3742,10 +3740,7 @@ function DF.TYL_B_DrainTick(cfg, budgetMs, holdFar, spareMs)
     local extra = TYL_ToNumber(spareMs) or 0
     local deadline = t0 + budget + extra
     DF.ProcessDirty(t0 + budget * 0.5)
-    local t1 = U.TYL_NowMs()
-    SP.dirty = t1 - t0
-    ProcessLoads(t1 + budget * 0.25)
-    SP.loads = U.TYL_NowMs() - t1
+    SP.dirty = U.TYL_NowMs() - t0
     SP.win, SP.winN, SP.worst = 0, 0, 0
     if not holdFar then
         DF.PromoteFar()
@@ -3995,7 +3990,7 @@ function DF.TYL_B_RemoveBlendAt(x, y, z, blendOnly)
         if isServer() then pcall(function() square:transmitModdata() end) DF.perfTx() end
     end
 
-    U.TYL_DirtyTileAt(x, y, z)
+    U.TYL_MarkEditedAt(x, y, z)
     DF.TYL_B_InvalidateTopologyAround(x, y, z, true, true)
     return done
 end
@@ -4184,155 +4179,6 @@ function DF.TYL_B_RemoveVegetationAt(x, y, z)
     return cleared
 end
 
-function DF.TYL_B_EnsureFloor(square, x, y, z)
-    return DF.MigrateLegacy(square, x or square:getX(), y or square:getY(), z or square:getZ())
-end
-TYL_B_EnsureFloorGlobal = DF.TYL_B_EnsureFloor
-
-function DF.PushLoad(x, y, z)
-    local k = KEY(x, y, z)
-    if LoadSeen[k] then
-        return
-    end
-    if LTail - LHead + 1 >= LOAD_CAP then
-        TYL_C.stats.blendLoadDrops = (TYL_C.stats.blendLoadDrops or 0) + 1
-        return
-    end
-    LoadSeen[k] = true
-    LTail = LTail + 1
-    LX[LTail], LY[LTail], LZ[LTail] = x, y, z
-end
-
-function DF.LoadCheckSquare(x, y, z)
-    local sq = TYL_SquareAt(x, y, z)
-    if not sq or not sq:hasModData() then
-        return
-    end
-    local md = sq:getModData()
-    if md.TYLVEG == nil then
-        return
-    end
-    if DF.NeedsRepaint(sq) then
-        U.TYL_DirtyTileAt(x, y, z)
-        DF.TYL_B_InvalidateTopologyAround(x, y, z, true, true)
-    end
-end
-
-local LOAD_MIN = 32
-ProcessLoads = function(deadline)
-    if LHead > LTail then
-        return
-    end
-    local done = 0
-    while LHead <= LTail do
-        if done >= LOAD_MIN and (done % 8) == 0 and U.TYL_NowMs() > deadline then
-            TYL_C.stats.blendLoadStops = (TYL_C.stats.blendLoadStops or 0) + 1
-            break
-        end
-        local x, y, z = LX[LHead], LY[LHead], LZ[LHead]
-        LX[LHead], LY[LHead], LZ[LHead] = nil, nil, nil
-        LHead = LHead + 1
-        LoadSeen[KEY(x, y, z)] = nil
-        done = done + 1
-        local ok, err = pcall(DF.LoadCheckSquare, x, y, z)
-        if not ok then
-            WinErrPrints = (WinErrPrints or 0) + 1
-            if WinErrPrints <= 10 then
-                print("TYL: blend load check error: " .. tostring(err))
-            end
-        end
-    end
-    if LHead > LTail then
-        LHead, LTail = 1, 0
-    end
-    TYL_C.stats.blendLoadChecks = (TYL_C.stats.blendLoadChecks or 0) + done
-end
-
-function DF.LoadHookActive()
-    if isClient() or not Ready then
-        return false
-    end
-    local cfg = Cfg.TYL_GetConfig and Cfg.TYL_GetConfig() or nil
-    return cfg ~= nil and cfg.blendEnabled
-end
-
-function DF.OnLoadGridsquare(square)
-    if square and DF.LoadHookActive() then
-        DF.PushLoad(square:getX(), square:getY(), square:getZ())
-    end
-end
-
-function DF.OnLoadChunk(chunk)
-    if not chunk or not DF.LoadHookActive() then
-        return
-    end
-    local cw = (U.TYL_ChunkW and U.TYL_ChunkW()) or 8
-    local minZ, maxZ = TYL_DATA.MIN_Z, TYL_DATA.MAX_Z
-    local ox, oy = nil, nil
-    local oz = (minZ > 0) and minZ or 0
-    for lx = 0, cw - 1 do
-        for ly = 0, cw - 1 do
-            local sq = chunk:getGridSquare(lx, ly, oz)
-            if sq then
-                ox, oy = sq:getX() - lx, sq:getY() - ly
-                break
-            end
-        end
-        if ox then break end
-    end
-    if not ox then
-        return
-    end
-    TYL_C.stats.blendChunkLoads = (TYL_C.stats.blendChunkLoads or 0) + 1
-    if DF.n > 0 then
-        for by = DF.QB(oy - R), DF.QB(oy + cw + R), BLOCK do
-            for bx = DF.QB(ox - R), DF.QB(ox + cw + R), BLOCK do
-                for z = minZ, maxZ do
-                    local k = KEY(bx, by, z)
-                    if DF.map[k] then
-                        DF.map[k] = nil
-                        DF.n = DF.n - 1
-                        DF.Enqueue(bx, by, z)
-                        TYL_C.stats.blendDeferredResumed = (TYL_C.stats.blendDeferredResumed or 0) + 1
-                    end
-                end
-            end
-        end
-    end
-    local lo, hi = nil, nil
-    pcall(function() lo = chunk:getMinLevel() end)
-    pcall(function() hi = chunk:getMaxLevel() end)
-    lo = TYL_ToNumber(lo) or 0
-    hi = TYL_ToNumber(hi) or 7
-    if lo < minZ then lo = minZ end
-    if hi > maxZ then hi = maxZ end
-    local function level(z)
-        for ly = 0, cw - 1 do
-            for lx = 0, cw - 1 do
-                local sq = chunk:getGridSquare(lx, ly, z)
-                if sq and sq:hasModData() then
-                    DF.PushLoad(ox + lx, oy + ly, z)
-                end
-            end
-        end
-    end
-    for z = lo, hi do
-        pcall(level, z)
-    end
-end
-
-if Events and Events.LoadChunk and Events.LoadChunk.Add then
-    Events.LoadChunk.Add(function(chunk)
-        local ok, err = pcall(DF.OnLoadChunk, chunk)
-        if not ok then print("TYL: blend chunk hook error: " .. tostring(err)) end
-    end)
-elseif Events and Events.LoadGridsquare and Events.LoadGridsquare.Add then
-    Events.LoadGridsquare.Add(function(sq)
-        local ok, err = pcall(DF.OnLoadGridsquare, sq)
-        if not ok then print("TYL: blend load hook error: " .. tostring(err)) end
-    end)
-end
-
 if not Ready then
     local ok, err = pcall(DF.Init)
     if not ok then
@@ -4463,31 +4309,47 @@ TYL_C.holdPending = function(x, y, z)
     end
     return edge and "edge" or false
 end
-function M.TYL_B_PruneDeferred()
+local deferredProbeOffset = 0
+local deferredProbesPerPass = 8
+
+function M.TYL_B_PruneDeferred(resume)
     if DF.n <= 0 then
+        deferredProbeOffset = 0
         return 0
     end
     local drop, nd = {}, 0
+    local seen = 0
+    local pruned = 0
     for k in pairs(DF.map) do
         local z = k % 64 - 32
         local t = (k - (z + 32)) / 64
         local y = t % 16384
         local x = (t - y) / 16384
         local h = TYL_Floor(BLOCK / 2)
+        seen = seen + 1
         if TYL_SquareAt(x + h, y + h, z) == nil then
             nd = nd + 1
             drop[nd] = k
+            pruned = pruned + 1
+        elseif resume and seen > deferredProbeOffset and seen <= deferredProbeOffset + deferredProbesPerPass
+            and not DF.HaloUnloaded(x, y) then
+            DF.Enqueue(x, y, z)
+            nd = nd + 1
+            drop[nd] = k
+            TYL_C.stats.blendDeferredResumed = (TYL_C.stats.blendDeferredResumed or 0) + 1
         end
+    end
+    deferredProbeOffset = deferredProbeOffset + deferredProbesPerPass
+    if deferredProbeOffset >= seen then
+        deferredProbeOffset = 0
     end
     for i = 1, nd do
         DF.map[drop[i]] = nil
     end
     DF.n = DF.n - nd
-    if DF.n < 0 then DF.n = 0 end
-    return nd
+    return pruned
 end
 TYL_C.holdDirty = function() return HasDirty() end
-M.TYL_B_EnsureFloor = DF.TYL_B_EnsureFloor
 M.TYL_B_NeedsRepaint = DF.NeedsRepaint
 M._RegionFamily = RegionFamily
 M._OpeningAt = function(x, y, z)
@@ -4505,7 +4367,6 @@ M._PathFam = function(x, y, z) return tostring(DF.PathFam(x, y, z)) .. ":" .. to
 M._HardAt = function(x, y, z) local sq = TYL_SquareAt(x, y, z); local f, d = DF.HardAt(sq, x, y, z) return tostring(f) .. ":" .. string.format("%.2f", d or -9) .. ":" .. tostring(DF.ABN) .. ":" .. tostring(DF.YR) end
 M._SetDeferEdges = function(v) DF.on = (v ~= false) end
 M._DeferredCount = function() return DF.n end
-M._OnLoadChunk = function(chunk) return DF.OnLoadChunk(chunk) end
 M._WorldedPiecesRef = WorldedPiecesRef
 M._WorldedPieces = WorldedPieces
 M._PieceOut = PieceOut

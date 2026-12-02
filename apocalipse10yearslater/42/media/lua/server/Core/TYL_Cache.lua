@@ -41,24 +41,10 @@ TYL_C.SCAN_UNITS_PER_MS = 64
 TYL_C.RETRY_OFFER_BASE = 32
 TYL_C.RETRY_OFFER_PER_MS = 16
 
-TYL_C.CHUNK_ADMIT_SAFETY = 48
-
 TYL_C.PRODUCER_BUDGET_SHARE = 0.35
 
 TYL_C.FALLBACK_BUDGET_MS = 3
 TYL_C.FALLBACK_BLEND_MS = 2
-
-TYL_C.chunkBuckets = {}
-TYL_C.chunkQN = 0
-TYL_C.CHUNK_QUEUE_CAP = 4096
-TYL_C.CHUNK_BUCKETS = 20
-TYL_C.chunkReprio = false
-TYL_C.chunkSig = 0
-TYL_C.chunkSortN = 0
-TYL_C.chunkReprioTick = 0
-TYL_C.CHUNK_REPRIO_MIN_TICKS = 15
-
-TYL_C.chunkState = { ox = nil, oy = nil }
 
 TYL_C.jobPool = TYL_C.NewArray()
 TYL_C.jobPoolN = 0
@@ -262,8 +248,6 @@ TYL_C.stats = {
     budgetStops = 0,
     prodStops = 0,
     blendStops = 0,
-    chunkQueuePeak = 0,
-    chunkScanDrops = 0,
     drainDeferred = 0,
     blendDropped = 0,
     reclassed = 0,
@@ -326,7 +310,7 @@ TYL_C.dirtySet = {}
 TYL_C.RULEFAIL_DIRTY_CAP = 5000
 
 TYL_C.HOLD_CAP = 4096
-TYL_C.LOWMEM_CAPS = { JOB_CAP = 8192, CHUNK_QUEUE_CAP = 2048, RETRY_CAP = 4096, DIRTY_CAP = 8192,
+TYL_C.LOWMEM_CAPS = { JOB_CAP = 8192, RETRY_CAP = 4096, DIRTY_CAP = 8192,
     TOPO_BLK_CAP = 4096, TOPO_BAD_CAP = 8192, HOLD_CAP = 2048 }
 function TYL_C.ApplyMemoryCaps(on)
     local def = TYL_C.capDefaults
@@ -406,45 +390,6 @@ function TYL_C.BlendTileDirty(x, y, z)
         end
     end
     TYL_C.TopoDrop(x, y, z)
-end
-
-TYL_C.HEAVY_CAP = 64
-TYL_C.heavyQ = { q = {}, h = 1, t = 0 }
-TYL_C.heavyRun = TYL_C.heavyRun or {}
-function TYL_C.HeavyRunJob(j)
-    local fn = TYL_C.heavyRun[j.kind]
-    if fn then
-        local ok, err = pcall(fn, j)
-        if not ok then
-            TYL_C.stats.heavyFails = (TYL_C.stats.heavyFails or 0) + 1
-            if TYL_C.stats.heavyFails <= 5 then
-                print("TYL: " .. tostring(j.kind) .. " spawn failed at " .. tostring(j.x) .. "," .. tostring(j.y)
-                    .. "," .. tostring(j.z) .. " - " .. tostring(err))
-            end
-        end
-    end
-end
-function TYL_C.HeavyPush(j)
-    local Q = TYL_C.heavyQ
-    if Q.t - Q.h + 1 >= TYL_C.HEAVY_CAP or not TYL_C.heavyDefer then
-        TYL_C.HeavyRunJob(j)
-        return
-    end
-    Q.t = Q.t + 1
-    Q.q[Q.t] = j
-end
-function TYL_C.HeavyPop()
-    local Q = TYL_C.heavyQ
-    if Q.h > Q.t then
-        return nil
-    end
-    local j = Q.q[Q.h]
-    Q.q[Q.h] = nil
-    Q.h = Q.h + 1
-    if Q.h > Q.t then
-        Q.h, Q.t = 1, 0
-    end
-    return j
 end
 
 return TYL_C

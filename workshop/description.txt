@@ -1,3 +1,18 @@
-[h1]project-name[/h1]
+[h1]ApocalipseBR 10 Years Later[/h1]
 
-Mod under development...
+A Project Zomboid Build 42 fork focused on gradual, server-authoritative world decay. Vegetation and wear build up over time around online players, with eligibility and line of sight checked before each job stage.
+
+[h2]One entry point for automatic decay[/h2]
+The server's OnTick handler rotates through online players. Every ten ticks it can queue one eligible loaded square. BPLib runs the decay stages across updates and yields between stages. Chunk streaming no longer launches generation or repair scans, and movement events no longer drive a separate queue.
+
+[h2]What changed[/h2]
+[list]
+[*]Removed legacy chunk and square load hooks, broad chunk queues, and client-side overlay reconstruction and retries. Player commands and context actions remain available.
+[*]A one-byte tag on the square records progress and lets an interrupted job resume. The server tracks edited coordinates in memory while a job runs. Global ModData is reserved for the rare squares the engine omits from a chunk save.
+[*]A completed pass that makes no edits sends no explicit sync packet. Existing mutations use the game's normal object update and chunk streaming paths.
+[/list]
+
+[h2]Credits[/h2]
+[url=https://steamcommunity.com/workshop/filedetails/?id=2820757649]Dane created the original 10 Years Later[/url]. The [url=https://steamcommunity.com/workshop/filedetails/?id=3781486512]Build 42 adaptation[/url] lists Dane, ejmilo, and 𝔞𝔤𝔞𝔩𝔢𝔞 as creators. Thanks to the contributors behind Simon MDs Tiles and the Community Tile Pack.
+
+Mod ID apocalipse10yearslater

@@ -1,7 +1,7 @@
 {
     "$schema": "https://raw.githubusercontent.com/escapepz/pzstudio/refs/heads/42.20.0/pzstudio.schema.json",
     "workshop": {
-        "title": "Apocalipse10YearsLater",
+        "title": "ApocalipseBR 10 Years Later",
         "visibility": "unlisted",
         "tags": [
             "Build 42"
@@ -9,8 +9,8 @@
     },
     "mods": {
         "apocalipse10yearslater": {
-            "name": "Apocalipse10YearsLater",
-            "description": ""
+            "name": "ApocalipseBR 10 Years Later",
+            "description": "An ApocalipseBR fork for Project Zomboid Build 42, based on Dane's original 10 Years Later and the Build 42 adaptation credited to Dane, ejmilo, and 𝔞𝔤𝔞𝔩𝔢𝔞. From one server-side OnTick entry point, gradual decay rotates through online players and queues at most one eligible loaded square every ten ticks. BPLib runs the decay stages across updates. A one-byte square tag saves progress, and jobs track edited squares in memory. The cleanup removes chunk-load generation queues, player-update scans, legacy client reconstruction hooks, and the world-wide progress index. Player commands and context actions remain available."
         }
     },
     "excludes": []

@@ -362,6 +362,11 @@ local function TYL_OD_Convert(obj, name, target)
         return false
     end
 
+    local square = obj:getSquare()
+    if not square then return false end
+    local x, y, z = square:getX(), square:getY(), square:getZ()
+    if not U.TYL_CanEditAt(x, y, z) then return false end
+
     local ok = pcall(function()
         obj:setSpriteFromName(target)
     end)
@@ -377,6 +382,7 @@ local function TYL_OD_Convert(obj, name, target)
         modData.TYLObjectOvergrown = true
     end
 
+    U.TYL_MarkEditedAt(x, y, z)
     TYL_OD_Transmit(obj)
 
     return true
@@ -501,6 +507,10 @@ local function TYL_OD_ProcessGroup(obj, st)
         end
     end
 
+    for _, c in ipairs(pending) do
+        local sq = c[1]:getSquare()
+        if not sq or not U.TYL_CanEditAt(sq:getX(), sq:getY(), sq:getZ()) then return end
+    end
     for _, c in ipairs(pending) do
         TYL_OD_Convert(c[1], c[2], c[3])
     end
@@ -638,6 +648,8 @@ local function TYL_OD_RestoreGroup(obj)
                     md2.TYLODCleared = true
                 end
                 TYL_OD_LockContainer(p, false)
+                local square = p:getSquare()
+                if square then U.TYL_MarkEditedAt(square:getX(), square:getY(), square:getZ()) end
                 TYL_OD_Transmit(p)
                 restored = true
             end
