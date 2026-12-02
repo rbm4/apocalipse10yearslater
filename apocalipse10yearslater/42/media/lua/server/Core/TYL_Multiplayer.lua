@@ -28,8 +28,8 @@ local function TYL_OwnBox(player)
     return box
 end
 
-local function TYL_LookAhead(player, radius, cfg)
-    if radius <= 0 or (cfg and cfg.lowMemory) then
+local function TYL_LookAhead(player, radius)
+    if radius <= 0 then
         return 0, 0, 0
     end
     local f = TYL_C.footLast[player]
@@ -45,9 +45,9 @@ local function TYL_LookAhead(player, radius, cfg)
     return ext, dx, dy
 end
 
-local function TYL_FillBox(box, player, px, py, pz, radius, cfg)
+local function TYL_FillBox(box, player, px, py, pz, radius)
     box.player = player
-    local ext, dx, dy = TYL_LookAhead(player, radius, cfg)
+    local ext, dx, dy = TYL_LookAhead(player, radius)
     box.minX = px - radius - (dx < 0 and ext or 0)
     box.maxX = px + radius + (dx > 0 and ext or 0)
     box.minY = py - radius - (dy < 0 and ext or 0)
@@ -86,7 +86,7 @@ local function TYL_TouchPlayerBox(player, px, py, pz, cfg)
 
     local box = TYL_OwnBox(player)
 
-    TYL_FillBox(box, player, px, py, pz, radius, cfg)
+    TYL_FillBox(box, player, px, py, pz, radius)
     TYL_ListBox(box)
 end
 
@@ -142,7 +142,7 @@ local function TYL_UpdatePlayerBoxes()
         local pz = TYL_Floor(player:getZ())
 
         box = TYL_OwnBox(player)
-        TYL_FillBox(box, player, px, py, pz, radius, cfg)
+        TYL_FillBox(box, player, px, py, pz, radius)
         box._tylEpoch = epoch
 
         count = count + 1

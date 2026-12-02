@@ -26,10 +26,8 @@ local GROUPS = {
       levels = { { 0 }, { 1 }, { 3 }, { 5 } } },
     { key = "TYL.animalLevel", custom = 4, fields = { "TYL.animalsPercentage" },
       levels = { { 5 }, { 1 }, { 2 } } },
-    { key = "TYL.storyScenes", custom = 4, fields = { "TYL.storiesPercentage" },
-      levels = { { 1 }, { 1 }, { 3 } } },
-    { key = "TYL.performancePreset", custom = 4, fields = { "TYL.optimizationRadius", "TYL.generationSpeed", "TYL.targetFPS", "TYL.catchUp" },
-      levels = { { 40, 2, 3, true }, { 50, 3, 3, true }, { 80, 4, 3, true } } },
+    { key = "TYL.performancePreset", custom = 4, fields = { "TYL.optimizationRadius" },
+      levels = { { 40 }, { 50 }, { 80 } } },
 }
 local DOUBLE = { ["TYL.roadClusterDropoffPercentage"] = true }
 

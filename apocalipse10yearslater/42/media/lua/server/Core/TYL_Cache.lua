@@ -310,19 +310,6 @@ TYL_C.dirtySet = {}
 TYL_C.RULEFAIL_DIRTY_CAP = 5000
 
 TYL_C.HOLD_CAP = 4096
-TYL_C.LOWMEM_CAPS = { JOB_CAP = 8192, RETRY_CAP = 4096, DIRTY_CAP = 8192,
-    TOPO_BLK_CAP = 4096, TOPO_BAD_CAP = 8192, HOLD_CAP = 2048 }
-function TYL_C.ApplyMemoryCaps(on)
-    local def = TYL_C.capDefaults
-    if def == nil then
-        def = {}
-        for k in pairs(TYL_C.LOWMEM_CAPS) do def[k] = TYL_C[k] end
-        TYL_C.capDefaults = def
-    end
-    for k, v in pairs(TYL_C.LOWMEM_CAPS) do
-        TYL_C[k] = on and v or def[k]
-    end
-end
 
 TYL_C.perf = {
     on = false, w = nil, seen = nil, lastT = 0,

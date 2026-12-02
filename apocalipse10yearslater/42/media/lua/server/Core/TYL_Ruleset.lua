@@ -476,12 +476,12 @@ local function AddCfg(cfg, oldP, newP, oldE)
         if f.id == "vines" then c.vinePercentage = tOff end
         if tOff > 0 or tRoad > 0 then any = true end
     end
-    opt.animals, opt.stories, opt.cracks, opt.walls = false, false, false, false
+    opt.animals, opt.cracks, opt.walls = false, false, false
     opt.roofs, opt.generic, opt.barricades, opt.overgrowth = false, false, false, false
     c.animalsPercentage, c.vehiclePercentage = 0, 0
     c.trashPercentage, c.trashNearObjectsPercentage = 0, 0
     c.trashOnRoadPercentage, c.trashPercentageInterior = 0, 0
-    c.storiesPercentage, c.damagedObjectsPercentage = 0, 0
+    c.damagedObjectsPercentage = 0
     local og = oldP.feat.grass
     local ng = newP.feat.grass
     if not (ng and og and ng.off > og.off) then
@@ -755,71 +755,6 @@ local function TYL_SpawnAnimalNow(x, y, z, animalType, breed, entry, validDefs)
     end
 end
 
-local function TYL_StorySquareContents(square)
-    local contents = {}
-    for _, list in ipairs({square:getObjects(), square:getMovingObjects(), square:getStaticMovingObjects()}) do
-        for i = 0, list:size() - 1 do
-            local object = list:get(i)
-            contents[#contents + 1] = object
-            contents[#contents + 1] = object:getSpriteName() or false
-        end
-    end
-    return contents
-end
-
-local function TYL_RunZoneStory(rzs, zone, square, x, y, z)
-    local cell = TYL_C.cell
-    -- Include neighboring tiles used by story props such as tents.
-    local pad = 4
-    local minX, minY = math.floor(zone:getX()) - pad, math.floor(zone:getY()) - pad
-    local maxX, maxY = minX + zone:getWidth() + 2 * pad, minY + zone:getHeight() + 2 * pad
-    local footprint = {}
-    for ty = minY, maxY do
-        for tx = minX, maxX do
-            local target = cell:getGridSquare(tx, ty, z)
-            if not target or not U.TYL_CanEditAt(tx, ty, z) then return end
-            footprint[#footprint + 1] = {square = target, contents = TYL_StorySquareContents(target)}
-        end
-    end
-
-    local seenVehicles = {}
-    local vehicles = cell:getVehicles()
-    local it = vehicles:iterator()
-    while it:hasNext() do seenVehicles[it:next()] = true end
-
-    local ok, err = pcall(function()
-        local objects = TYL_ObjListAt(square, x, y, z)
-        for i = objects.n, 1, -1 do
-            local object = objects[i]
-            if object and object:getProperties() and object:getProperties():has(IsoFlagType.canBeRemoved) then
-                TYL_SafeRemoveObject(square, object, x, y, z)
-            end
-        end
-        rzs:randomizeZoneStory(zone)
-    end)
-
-    for i = 1, #footprint do
-        local entry = footprint[i]
-        local target = entry.square
-        local before, after = entry.contents, TYL_StorySquareContents(target)
-        local changed = #before ~= #after
-        if not changed then
-            for j = 1, #before do
-                if before[j] ~= after[j] then changed = true; break end
-            end
-        end
-        if changed then U.TYL_MarkEditedAt(target:getX(), target:getY(), target:getZ()) end
-    end
-    it = vehicles:iterator()
-    while it:hasNext() do
-        local vehicle = it:next()
-        if not seenVehicles[vehicle] then
-            U.TYL_RecordEdit(math.floor(vehicle:getX()), math.floor(vehicle:getY()), math.floor(vehicle:getZ()))
-        end
-    end
-    if not ok then error(err, 0) end
-end
-
 local function TYL_ProcessSquareNature(square, cfg, px, py, pz, part)
     if not square then
         return
@@ -830,9 +765,6 @@ local function TYL_ProcessSquareNature(square, cfg, px, py, pz, part)
     local y = py or square:getY()
     local terrain = TYL_TerrainAt(square, x, y, z)
     local isRoad = TYL_ZInLimit(z, TYL_DATA.VEHICLES_MAX_Z) and TYL_IsRoadOn(terrain)
-
-    -- Native zone stories can remove existing objects through RemoveTileObject without a packet.
-    if part == "story" and isServer() then return end
 
     if part == "vehicle" then
         if isRoad then TYL_ProcessSquareVehicles(square, cfg, x, y, z) end
@@ -1054,34 +986,6 @@ local function TYL_ProcessSquareNature(square, cfg, px, py, pz, part)
                     end
                 end
             end
-
-            if part == "story" and cfg.optimization.stories and TYL_ZInLimit(z, TYL_DATA.STORIES_MAX_Z) then
-                if cfg.storiesPercentage >= TYL_Random(random_instance, 1, 1001) then
-                    if TYL_Random(random_instance, 0, 200) == 1 then
-                        local zone = square:getZone()
-                        local squareChunk = square:getChunk()
-                        local storyName = TYL_RandomElement(TYL_DATA.stories)
-
-                        if storyName then
-                            local rzs = getWorld():getRandomizedZoneList():get(storyName)
-
-                            if zone and squareChunk and rzs then
-                                local storyZone =
-                                    Zone.new("debugstoryzone", "debugstoryzone", x - 20, y - 20, z, x + 20, y + 20)
-
-                                storyZone:setPickedXForZoneStory(x)
-                                storyZone:setPickedYForZoneStory(y)
-                                storyZone:setX(x - (rzs:getMinimumWidth() / 2))
-                                storyZone:setY(y - (rzs:getMinimumHeight() / 2))
-                                storyZone:setW(rzs:getMinimumWidth() + 2)
-                                storyZone:setH(rzs:getMinimumHeight() + 2)
-
-                                TYL_RunZoneStory(rzs, storyZone, square, x, y, z)
-                            end
-                        end
-                    end
-                end
-            end
         end
     end
 end
@@ -1260,6 +1164,20 @@ local RecGen = {
 M.RecGen = RecGen
 M.Rec = Rec
 
+local function TYL_ApplyBaselineDecay(square, _, x, y, z)
+    local floor = square:getFloor()
+    assert(floor, "baseline decay needs a floor")
+    -- Vary the grime by position so retries use the same sprite.
+    local spriteName = "overlay_grime_floor_01_" .. ((x + 3 * y + z) % 4)
+    local sprite = assert(TYL_Sprite(spriteName), "missing baseline decay sprite " .. spriteName)
+    if not floor:isAttachedAnimSprite(sprite) then
+        floor:addAttachedAnimSprite(sprite)
+        assert(floor:isAttachedAnimSprite(sprite), "baseline decay sprite was not attached")
+        U.TYL_RecordEdit(x, y, z)
+    end
+    NativeSync.sprite(floor)
+end
+
 -- Each stage is a synchronous unit. BPLib resumes at the next boundary on a later update.
 local decayStages = {
     {"vehicles", TYL_ProcessSquareNature, "vehicle"},
@@ -1267,30 +1185,42 @@ local decayStages = {
     {"clusters", TYL_ProcessSquareNature, "clusters"},
     {"ground cover", TYL_ProcessSquareNature, "cover"},
     {"clutter", TYL_ProcessSquareNature, "clutter"},
-    {"stories", TYL_ProcessSquareNature, "story"},
+    false, -- Keep the retired story stage slot so old progress stamps retain their meaning.
     {"objects", TYL_ProcessSquareObjects},
     {"damaged", TYL_ProcessSquareDamagedObjects},
     {"barricades", TYL_ProcessSquareBarricades},
     {"overgrowth", TYL_ProcessSquareOvergrowth},
+    {"baseline", TYL_ApplyBaselineDecay},
 }
 
 function M.TYL_DecayStep(square, cfg, state)
     if isClient() then return true end
     local x, y, z = state.x, state.y, state.z
     local stamp = Progress.read(square)
-    if stamp == Progress.COMPLETE then return true end
+    local tracing = TYL_C.decayStageEdits
+    if stamp == Progress.COMPLETE then
+        if tracing then state.alreadyComplete = true end
+        return true
+    end
 
-    local step = Progress.lastStage(stamp) + 1
+    -- Old completed squares only need the baseline. Preserve existing stage numbers.
+    local step = stamp == Progress.LEGACY_COMPLETE and #decayStages or Progress.lastStage(stamp) + 1
     if step > #decayStages then step = 1 end
+    if decayStages[step] == false then step = step + 1 end
     local stage = decayStages[step]
     local disabled = (stage[1] == "barricades" and (not cfg.optimization.barricades or cfg.viewpointCompatibility))
         or (stage[1] == "overgrowth" and (not cfg.optimization.overgrowth or cfg.viewpointCompatibility))
     local succeeded = disabled or TYL_RunStage(stage[1], stage[2], square, cfg, x, y, z, stage[3])
     TYL_C.stats.drained = TYL_C.stats.drained + 1
+    if tracing then
+        state.stageName = stage[1]
+        state.stageResult = disabled and "disabled" or (succeeded and "finished" or "failed")
+    end
 
     if step == #decayStages then
-        -- Completing a pass is bookkeeping, including a pass that made no edits.
+        if not succeeded then return true end
         Progress.finish(square)
+        if tracing then state.markedComplete = true end
         TYL_C.stats.tiles = TYL_C.stats.tiles + 1
         return true
     end

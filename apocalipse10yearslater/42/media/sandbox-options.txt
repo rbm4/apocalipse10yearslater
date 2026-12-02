@@ -110,32 +110,6 @@ option TYL.performancePreset
     valueTranslation = TYL_performancePreset_Values,
 }
 
-option TYL.lowMemoryMode
-{
-    type = boolean,
-    default = false,
-    page = TYL,
-    translation = TYL_lowMemoryMode,
-}
-
-option TYL.instantGeneration
-{
-    type = boolean,
-    default = false,
-    page = TYL,
-    translation = TYL_instantGeneration,
-}
-
-option TYL.instantRadius
-{
-    type = integer,
-    min = 5,
-    max = 100,
-    default = 30,
-    page = TYL,
-    translation = TYL_instantRadius,
-}
-
 option TYL.viewpointCompatibility
 {
     type = boolean,
@@ -616,26 +590,6 @@ option TYL.vehiclePercentage
     translation = TYL_vehiclePercentage,
 }
 
-option TYL.storyScenes
-{
-    type = enum,
-    numValues = 4,
-    default = 2,
-    page = TYLUrban,
-    translation = TYL_storyScenes,
-    valueTranslation = TYL_storyScenes_Values,
-}
-
-option TYL.storiesPercentage
-{
-    type = integer,
-    min = 0,
-    max = 5,
-    default = 1,
-    page = TYLUrban,
-    translation = TYL_storiesPercentage,
-}
-
 option TYL.optimizationRadius
 {
     type = integer,
@@ -644,44 +598,6 @@ option TYL.optimizationRadius
     default = 50,
     page = TYLPerformance,
     translation = TYL_optimizationRadius,
-}
-
-option TYL.generationSpeed
-{
-    type = enum,
-    numValues = 5,
-    default = 3,
-    page = TYLPerformance,
-    translation = TYL_generationSpeed,
-    valueTranslation = TYL_GenerationSpeed_Values,
-}
-
-option TYL.targetFPS
-{
-    type = enum,
-    numValues = 4,
-    default = 3,
-    page = TYLPerformance,
-    translation = TYL_targetFPS,
-    valueTranslation = TYL_TargetFPS_Values,
-}
-
-option TYL.catchUp
-{
-    type = boolean,
-    default = true,
-    page = TYLPerformance,
-    translation = TYL_catchUp,
-}
-
-option TYL.serverBudgetMs
-{
-    type = integer,
-    min = 0,
-    max = 50,
-    default = 0,
-    page = TYLPerformance,
-    translation = TYL_serverBudgetMs,
 }
 
 option TYL.verticalRadius
@@ -694,28 +610,12 @@ option TYL.verticalRadius
     translation = TYL_verticalRadius,
 }
 
-option TYL.perfSummary
-{
-    type = boolean,
-    default = true,
-    page = TYLPerformance,
-    translation = TYL_perfSummary,
-}
-
 option TYL.perfLog
 {
     type = boolean,
     default = false,
     page = TYLPerformance,
     translation = TYL_perfLog,
-}
-
-option TYL.perfMarkers
-{
-    type = boolean,
-    default = false,
-    page = TYLPerformance,
-    translation = TYL_perfMarkers,
 }
 
 option TYL.enableTrees
@@ -781,13 +681,6 @@ option TYL.enableGeneric
     default = 1,
 }
 
-option TYL.enableStories
-{
-    type = enum,
-    numValues = 3,
-    default = 1,
-}
-
 option TYL.enableBarricades
 {
     type = enum,
@@ -814,32 +707,4 @@ option TYL.optimizationPreset
     type = enum,
     numValues = 5,
     default = 4,
-}
-
-option TYL.treeAge
-{
-    type = enum,
-    numValues = 4,
-    default = 2,
-}
-
-option TYL.bushAge
-{
-    type = enum,
-    numValues = 4,
-    default = 2,
-}
-
-option TYL.grassAge
-{
-    type = enum,
-    numValues = 4,
-    default = 2,
-}
-
-option TYL.blendAge
-{
-    type = enum,
-    numValues = 4,
-    default = 2,
 }

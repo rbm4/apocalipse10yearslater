@@ -9,7 +9,7 @@ The server's OnTick handler rotates through online players. Every ten ticks it c
 [list]
 [*]Removed legacy chunk and square load hooks, broad chunk queues, and client-side overlay reconstruction and retries. Player commands and context actions remain available.
 [*]A one-byte tag on the square records progress and lets an interrupted job resume. The server tracks edited coordinates in memory while a job runs. Global ModData is reserved for the rare squares the engine omits from a chunk save.
-[*]A completed pass that makes no edits sends no explicit sync packet. Existing mutations use the game's normal object update and chunk streaming paths.
+[*]Every eligible square gets a cosmetic floor grime overlay, alongside any other decay selected by the sandbox chances. Previously completed squares receive the overlay when selected again. The server uses the game's normal sprite update and chunk streaming paths.
 [/list]
 
 [h2]Credits[/h2]

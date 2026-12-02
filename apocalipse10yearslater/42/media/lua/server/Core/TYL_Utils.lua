@@ -302,6 +302,7 @@ local function TYL_RecordEdit(x, y, z)
     if footprint then
         local key = x .. ":" .. y .. ":" .. z
         if not footprint[key] then footprint[key] = {x = x, y = y, z = z} end
+        if TYL_C.decayStageEdits then TYL_C.decayStageEdits[key] = true end
     end
     if z ~= 0 then
         local cell = TYL_C.cell or TYL_C.apiCell()

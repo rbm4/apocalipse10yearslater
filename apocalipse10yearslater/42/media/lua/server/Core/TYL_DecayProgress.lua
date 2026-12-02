@@ -3,14 +3,16 @@ local SQUARE_TAG = "TYLD1"
 local FALLBACK_TAG = "TYL_DecayUnserializedV1"
 local STAGE_BASE = string.byte("A") - 1
 
-M.COMPLETE = "~"
+M.LEGACY_COMPLETE = "~"
+M.COMPLETE = "!"
 
 local function fallbackKey(square)
     return square:getX() .. ":" .. square:getY() .. ":" .. square:getZ()
 end
 
 local function validStamp(stamp)
-    return stamp == M.COMPLETE or (type(stamp) == "string" and #stamp == 1 and stamp >= "A" and stamp <= "Z")
+    return stamp == M.COMPLETE or stamp == M.LEGACY_COMPLETE
+        or (type(stamp) == "string" and #stamp == 1 and stamp >= "A" and stamp <= "Z")
 end
 
 function M.read(square)

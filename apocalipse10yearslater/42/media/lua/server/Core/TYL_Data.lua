@@ -23,7 +23,6 @@ TYL_DATA.VINES_MAX_Z = 29
 TYL_DATA.VINE_CLUSTER_MAX_Z = 29
 TYL_DATA.VEHICLES_MAX_Z = 0
 TYL_DATA.ANIMALS_MAX_Z = 0
-TYL_DATA.STORIES_MAX_Z = 0
 
 TYL_DATA.MAX_Z = 29
 TYL_DATA.MIN_Z = -4
@@ -733,7 +732,6 @@ TYL_DATA.customName["f_bushes_2_17"] = "Hedge"
 TYL_DATA.customName["f_bushes_2_18"] = "Ornamental Bush"
 TYL_DATA.customName["f_bushes_2_19"] = "Ornamental Bush"
 
-TYL_DATA.stories = { 14, 13, 4, 19, 38, 28, 32, 27, 29, 16 }
 
 TYL_DATA.animals = { 9, 26, 28, 25, 23, 22, 20, 21, 15, 11, 12, 8, 27, 6, 5, 0 }
 
@@ -810,29 +808,8 @@ TYL_DATA.vineWallBlacklist = {
     "walls_exterior_house_low",
 }
 
-TYL_DATA.LOWMEM = {
-    density = 0.6,
-    scale = { "treePercentage", "bushesPercentage", "grassPercentage", "floorleavesPercentage",
-        "customGrassPercentage", "vinePercentage", "treePercentageOnRoad", "bushesPercentageOnRoad",
-        "grassPercentageOnRoad", "floorleavesPercentageOnRoad", "customGrassPercentageOnRoad",
-        "trashPercentage", "trashNearObjectsPercentage", "trashOnRoadPercentage", "trashPercentageInterior",
-        "damagedObjectsPercentage", "storiesPercentage", "animalsPercentage", "vehiclePercentage",
-        "interiorSpreadChance", "overgrowthOpeningBonusPercentage", "roadCrackOverlayPercentage",
-        "dirtCrackOverlayPercentage" },
-    radius = 40, verticalRadius = 2, budgetMs = 4, blendBudgetMs = 3, spawnCap = 200,
-}
-TYL_DATA.speedProfiles = {
-    { budgetMs = 32, spawnCap = 640,  blendBudgetMs = 32, idleTrigger = 12, idleRewalk = 400, mpCreditCap = 3.0, capScale = 0.75 },
-    { budgetMs = 48, spawnCap = 1120, blendBudgetMs = 48, idleTrigger = 9,  idleRewalk = 300, mpCreditCap = 3.5, capScale = 1.0 },
-    { budgetMs = 64, spawnCap = 1800, blendBudgetMs = 64, idleTrigger = 6,  idleRewalk = 220, mpCreditCap = 4.5, capScale = 1.5 },
-    { budgetMs = 80, spawnCap = 2400, blendBudgetMs = 80, idleTrigger = 5,  idleRewalk = 160, mpCreditCap = 5.5, capScale = 2.0 },
-    { budgetMs = 96, spawnCap = 3200, blendBudgetMs = 96, idleTrigger = 3,  idleRewalk = 100, mpCreditCap = 7.0, capScale = 2.5 },
-}
-
 local function legacyOptions(sandbox, optimization)
     local radiusValue = TYL_ToNumber(TYL_GetSandboxValue(sandbox, "TYL.optimizationRadius", 50)) or 50
-
-    local speedValue = TYL_ToNumber(TYL_GetSandboxValue(sandbox, "TYL.generationSpeed", 3)) or 3
 
     local function feature(optionName, presetFlag)
         local raw = TYL_GetSandboxValue(sandbox, optionName, nil)
@@ -861,7 +838,6 @@ local function legacyOptions(sandbox, optimization)
     end
 
     return {
-        generationSpeed = speedValue,
         optimization = {
             name = optimization.name,
             radius = radiusValue > 0 and radiusValue or optimization.radius,
@@ -874,7 +850,6 @@ local function legacyOptions(sandbox, optimization)
             walls = feature("TYL.enableWalls", optimization.walls),
             roofs = feature("TYL.enableRoofs", optimization.roofs),
             generic = feature("TYL.enableGeneric", optimization.generic),
-            stories = feature("TYL.enableStories", optimization.stories),
             barricades = feature("TYL.enableBarricades", optimization.barricades),
             animals = feature("TYL.enableAnimals", optimization.animals),
             overgrowth = feature("TYL.enableObjectOvergrowth", optimization.overgrowth),
@@ -966,7 +941,6 @@ local function legacyOptions(sandbox, optimization)
 
         roofPercentage = TYL_GetSandboxValue(sandbox, "TYL.roofPercentage", 5),
         vehiclePercentage = TYL_GetSandboxValue(sandbox, "TYL.vehiclePercentage", 1),
-        storiesPercentage = TYL_GetSandboxValue(sandbox, "TYL.storiesPercentage", 1),
         fencePercentage = TYL_GetSandboxValue(sandbox, "TYL.fencePercentage", 45),
         animalsPercentage = TYL_GetSandboxValue(sandbox, "TYL.animalsPercentage", 2),
 
@@ -1039,9 +1013,6 @@ SBX.GROUPS = {
     { id = "animals", key = "TYL.animalLevel", def = 3, custom = 4,
       fields = { "animalsPercentage" }, flags = { "animals" },
       levels = { { v = { 5 }, on = false }, { v = { 1 }, on = true }, { v = { 2 }, on = true } } },
-    { id = "stories", key = "TYL.storyScenes", def = 2, custom = 4,
-      fields = { "storiesPercentage" }, flags = { "stories" },
-      levels = { { v = { 1 }, on = false }, { v = { 1 }, on = true }, { v = { 3 }, on = true } } },
 }
 SBX.CLUSTER_DEF = { vines = { 3, 50, 60, 100 }, grass = { 3, 50, 60, 100 }, bushes = { 3, 50, 40, 100 },
     trees = { 3, 50, 40, 100 }, trash = { 3, 0, 60, 100 }, floorleaves = { 3, 0, 60, 100 }, road = { 3, 50, 60, 100 } }
@@ -1056,9 +1027,8 @@ SBX.CLUSTER_AGE = {
 SBX.CLUSTER_BY = { trees = "vegetation", bushes = "vegetation", grass = "vegetation", floorleaves = "vegetation",
     vines = "vines", road = "road", trash = "vegetation" }
 SBX.PERF_KEY, SBX.PERF_DEF, SBX.PERF_CUSTOM = "TYL.performancePreset", 2, 4
-SBX.PERF = { { name = "Performance", radius = 40, speed = 2, fps = 3, catchUp = true },
-             { name = "Balanced", radius = 50, speed = 3, fps = 3, catchUp = true },
-             { name = "Quality", radius = 80, speed = 4, fps = 3, catchUp = true } }
+SBX.PERF = { { name = "Performance", radius = 40 }, { name = "Balanced", radius = 50 },
+             { name = "Quality", radius = 80 } }
 M.SBX = SBX
 
 local FP_CLUSTER = { trees = "trees", bushes = "bushes", grass = "grass", leaves = "floorleaves", vines = "vines" }
@@ -1295,9 +1265,7 @@ local function applyGroups(cfg, sandbox)
         end
     elseif st == nil then
         local P = SBX.PERF[SBX.PERF_DEF]
-        keepOld = not (same(o.radius, P.radius) and same(cfg.generationSpeed, P.speed)
-            and same(TYL_GetSandboxValue(sandbox, "TYL.targetFPS", 3), P.fps)
-            and same(TYL_GetSandboxValue(sandbox, "TYL.catchUp", true), P.catchUp))
+        keepOld = not same(o.radius, P.radius)
     else
         keepOld = legacy and not st.rel.perf
     end
@@ -1309,8 +1277,6 @@ local function applyGroups(cfg, sandbox)
         else
             local P = SBX.PERF[pv]
             o.radius, o.name = P.radius, P.name
-            cfg.generationSpeed = P.speed
-            cfg._fpsSel, cfg._catchUp = P.fps, P.catchUp
         end
     end
     return pending
@@ -1414,34 +1380,8 @@ local function TYL_GetConfig()
     end
 
     cfg.optimization.radius = clamp(cfg.optimization.radius, 0, 1000, 0)
-    cfg.generationSpeed = clamp(cfg.generationSpeed, 1, 5, 3)
-    local speedProfile = TYL_DATA.speedProfiles[cfg.generationSpeed] or TYL_DATA.speedProfiles[3]
-    cfg.budgetMs = speedProfile.budgetMs
-    cfg.spawnCap = speedProfile.spawnCap
-    cfg.blendBudgetMs = speedProfile.blendBudgetMs
-    local perfRaw = TYL_GetSandboxValue(sandbox, "TYL.perfMarkers", false)
-    cfg.perfMarkers = perfRaw == true or perfRaw == "true" or perfRaw == 2
-    local fpsSel = cfg._fpsSel or TYL_ToNumber(TYL_GetSandboxValue(sandbox, "TYL.targetFPS", 3)) or 3
-    local FPS = { 30, 45, 60, 0 }
-    cfg.targetFPS = FPS[clamp(fpsSel, 1, 4, 3)] or 60
-    local igRaw = TYL_GetSandboxValue(sandbox, "TYL.instantGeneration", false)
-    if igRaw == true or igRaw == "true" or igRaw == 2 then
-        cfg.instant = true
-        cfg.instantRadius = clamp(TYL_ToNumber(TYL_GetSandboxValue(sandbox, "TYL.instantRadius", 30)) or 30, 5, 100, 30)
-    end
-    cfg.serverBudgetMs = clamp(TYL_ToNumber(TYL_GetSandboxValue(sandbox, "TYL.serverBudgetMs", 0)) or 0, 0, 50, 0)
-    local sumRaw = TYL_GetSandboxValue(sandbox, "TYL.perfSummary", true)
-    cfg.perfSummary = not (sumRaw == false or sumRaw == "false" or sumRaw == 1)
-    local cuRaw = TYL_GetSandboxValue(sandbox, "TYL.catchUp", true)
-    cfg.catchUp = not (cuRaw == false or cuRaw == "false" or cuRaw == 1)
-    if cfg._catchUp ~= nil then
-        cfg.catchUp = cfg._catchUp
-    end
     local plRaw = TYL_GetSandboxValue(sandbox, "TYL.perfLog", false)
     cfg.perfLog = plRaw == true or plRaw == "true" or plRaw == 2
-    cfg.idleTrigger = speedProfile.idleTrigger
-    cfg.idleRewalk = speedProfile.idleRewalk
-    cfg.mpCreditCap = speedProfile.mpCreditCap
     cfg.bushesIndoor = cfg.bushesIndoor == true
         or cfg.bushesIndoor == 1
         or cfg.bushesIndoor == "true"
@@ -1499,33 +1439,6 @@ local function TYL_GetConfig()
                 featureCluster.chance = clamp(featureCluster.chance, 0, 100, 100)
             end
         end
-    end
-
-    local lmRaw = TYL_GetSandboxValue(sandbox, "TYL.lowMemoryMode", false)
-    local lowMem = lmRaw == true or lmRaw == "true" or lmRaw == 2
-    if TYL_C.ApplyMemoryCaps then
-        TYL_C.ApplyMemoryCaps(lowMem)
-    end
-    if lowMem then
-        cfg.lowMemory = true
-        local LM = TYL_DATA.LOWMEM
-        for i = 1, #LM.scale do
-            local f = LM.scale[i]
-            local v = TYL_ToNumber(cfg[f])
-            if v then cfg[f] = v * LM.density end
-        end
-        if cfg.blendWildness > 1 then cfg.blendWildness = 1 end
-        if cfg.interiorBlendSpread > 1 then cfg.interiorBlendSpread = 1 end
-        if cfg.blendAbandonment >= 3 then cfg.blendAbandonment = cfg.blendAbandonment - 1 end
-        if cfg.interiorSpreadDistance > 3 then cfg.interiorSpreadDistance = 3 end
-        local r = cfg.optimization.radius
-        if r <= 0 or r > LM.radius then cfg.optimization.radius = LM.radius end
-        if cfg.verticalRadius > LM.verticalRadius then cfg.verticalRadius = LM.verticalRadius end
-        cfg.targetFPS = 60
-        if cfg.budgetMs > LM.budgetMs then cfg.budgetMs = LM.budgetMs end
-        if cfg.blendBudgetMs > LM.blendBudgetMs then cfg.blendBudgetMs = LM.blendBudgetMs end
-        if cfg.spawnCap > LM.spawnCap then cfg.spawnCap = LM.spawnCap end
-        cfg.catchUp = true
     end
 
     if pending then
