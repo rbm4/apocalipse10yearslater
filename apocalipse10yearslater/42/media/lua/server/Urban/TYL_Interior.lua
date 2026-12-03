@@ -452,8 +452,8 @@ local function TYL_ProcessRuinedWindowDoor(square, obj, cfg, px, py, pz)
     return false
 end
 
-local function TYL_ProcessBarricade(square, obj, cfg)
-    if not obj or cfg.barricadePercentage < TYL_Random(random_instance, 1, 101) then
+local function TYL_ProcessBarricade(square, obj, cfg, storyOpening)
+    if not obj or (not storyOpening and cfg.barricadePercentage < TYL_Random(random_instance, 1, 101)) then
         return false
     end
 

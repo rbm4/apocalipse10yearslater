@@ -9,21 +9,38 @@ local TYL_OnClientCommand = MP.TYL_OnClientCommand
 local TYL_InvalidateConfig = Data.TYL_InvalidateConfig
 
 local M = {}
+local RegionDecay = isServer() and require("Core/TYL_RegionDecay")
 local chunkLoadRegistered = false
+local regionDecayRegistered = false
 
-local function updateChunkLoadRegistration()
-    if not isServer() or not Events.LoadChunk or not Events.OnTickEvenPaused then return end
+local function decayOnChunkLoad(chunk)
+    local handledBySweep = regionDecayRegistered and RegionDecay.TYL_HandlesLoadedSquare or nil
+    Sched.TYL_DecayOnChunkLoad(chunk, handledBySweep)
+end
+
+local function updateDecayRegistration()
+    if not RegionDecay or not Events.OnTickEvenPaused then return end
     local sandbox = getSandboxOptions()
-    if not sandbox then return end
+    local autoLoad = sandbox and Opt.TYL_GetSandboxValue(sandbox, "TYL.autoLoadRegionsWhenEmpty", false) == true
+    if autoLoad == true and not regionDecayRegistered then
+        Events.OnTickEvenPaused.Add(RegionDecay.TYL_TickRegionDecay)
+        regionDecayRegistered = true
+    elseif not autoLoad and regionDecayRegistered then
+        Events.OnTickEvenPaused.Remove(RegionDecay.TYL_TickRegionDecay)
+        RegionDecay.TYL_PauseRegionDecay()
+        regionDecayRegistered = false
+    end
+
+    if not sandbox or not Events.LoadChunk then return end
     local enabled = Opt.TYL_GetSandboxValue(sandbox, "TYL.decayOnChunkLoad", true)
     if enabled == chunkLoadRegistered then return end
 
     if enabled then
         Sched.TYL_ResetLoadDecayBudget()
-        Events.LoadChunk.Add(Sched.TYL_DecayOnChunkLoad)
+        Events.LoadChunk.Add(decayOnChunkLoad)
         Events.OnTickEvenPaused.Add(Sched.TYL_ResetLoadDecayBudget)
     else
-        Events.LoadChunk.Remove(Sched.TYL_DecayOnChunkLoad)
+        Events.LoadChunk.Remove(decayOnChunkLoad)
         Events.OnTickEvenPaused.Remove(Sched.TYL_ResetLoadDecayBudget)
     end
     chunkLoadRegistered = enabled
@@ -33,11 +50,11 @@ info("TYL: server scripts loaded (scheduled server decay)")
 
 if Events.OnInitGlobalModData then
     Events.OnInitGlobalModData.Add(TYL_WakeDecay)
-    Events.OnInitGlobalModData.Add(updateChunkLoadRegistration)
+    Events.OnInitGlobalModData.Add(updateDecayRegistration)
 end
 if Events.OnServerStarted then
     Events.OnServerStarted.Add(TYL_WakeDecay)
-    Events.OnServerStarted.Add(updateChunkLoadRegistration)
+    Events.OnServerStarted.Add(updateDecayRegistration)
 end
 if Events.OnGameStart then Events.OnGameStart.Add(TYL_WakeDecay) end
 if Events.OnClientCommand then
@@ -47,7 +64,7 @@ end
 if Events.OnSandboxOptionsChanged then
     Events.OnSandboxOptionsChanged.Add(function()
         TYL_InvalidateConfig()
-        updateChunkLoadRegistration()
+        updateDecayRegistration()
         TYL_WakeDecay()
     end)
 end

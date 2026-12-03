@@ -1369,8 +1369,8 @@ local function TYL_GetConfig()
     end
 
     cfg.optimization.radius = clamp(cfg.optimization.radius, 0, 50, 0)
-    local hidden = TYL_GetSandboxValue(sandbox, "TYL.decayRequireHidden", false)
-    cfg.decayRequireHidden = hidden == true or hidden == "true" or hidden == 2
+    local requireDistance = TYL_GetSandboxValue(sandbox, "TYL.decayRequireHidden", false)
+    cfg.decayRequireDistance = requireDistance == true or requireDistance == "true" or requireDistance == 2
     local plRaw = TYL_GetSandboxValue(sandbox, "TYL.perfLog", false)
     cfg.perfLog = plRaw == true or plRaw == "true" or plRaw == 2
     cfg.bushesIndoor = cfg.bushesIndoor == true

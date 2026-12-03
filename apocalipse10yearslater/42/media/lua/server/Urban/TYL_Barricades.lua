@@ -902,7 +902,7 @@ local function TYL_BarHandleDismantle(player, args)
     return true
 end
 
-local function TYL_ProcessSquareBarricades(square, cfg, px, py, pz)
+local function TYL_ProcessSquareBarricades(square, cfg, px, py, pz, storyOpening)
     if not square or not cfg or cfg.viewpointCompatibility then
         return
     end
@@ -959,7 +959,7 @@ local function TYL_ProcessSquareBarricades(square, cfg, px, py, pz)
         openingPct = 100
     end
 
-    if TYL_Hash2D(x, y, 913) * 100 >= openingPct then
+    if openingPct <= 0 or (not storyOpening and TYL_Hash2D(x, y, 913) * 100 >= openingPct) then
         return
     end
 

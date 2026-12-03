@@ -1,5 +1,6 @@
 local NativeSync = require("Core/TYL_NativeSync")
 local BuildingDecay = require("Core/TYL_BuildingDecay")
+local SurvivorBuildings = require("Core/TYL_SurvivorBuildings")
 local BPLib = require("ApocalipseBR_BPLib")
 local C = require("Core/TYL_Cache")
 local Data = require("Core/TYL_Data")
@@ -22,10 +23,10 @@ local TRACE_INTERVAL_MS = 10000
 local LOAD_DECAY_BUDGET_MS = 100
 local CHUNK_WIDTH = 8
 local CANDIDATE_PROBES = 16
+local MAX_SCAN_ADVANCES = 64
 local EXHAUSTED_RECHECK_MS = 5000
 local PATCH_CAP = 2
 local MIN_PLAYER_DISTANCE = 12
-local SIGHT_RADIUS = 96
 local NEARBY_RADIUS = 4
 local PATCH_OFFSETS = {
     {0, 0}, {0, -1}, {1, 0}, {0, 1}, {-1, 0},
@@ -65,21 +66,33 @@ local function inRange(box, x, y, cfg)
         and math.abs(y - math.floor(player:getY())) <= radius
 end
 
-local function outsidePlayerView(x, y, z, radius)
-    local minPlayerDistance = math.max(1, math.min(MIN_PLAYER_DISTANCE, math.floor(radius / 2)))
+local function minimumPlayerDistance(cfg)
+    if not cfg.decayRequireDistance then return 0 end
+    return math.max(1, math.min(MIN_PLAYER_DISTANCE, math.floor(cfg.optimization.radius / 2)))
+end
+
+-- A whole rectangle can be ruled out by one player's distance alone.
+local function nearbyPlayer(x1, y1, x2, y2, distance)
+    if distance == 0 then return end
+    for i = 1, C.boxCount do
+        local box = C.boxList[i]
+        if math.max(math.abs(box.px - x1), math.abs(box.px - x2),
+            math.abs(box.py - y1), math.abs(box.py - y2)) < distance
+        then
+            return box
+        end
+    end
+end
+
+local function isNearPlayer(x, y, distance)
+    if distance == 0 then return false end
     for i = 1, C.boxCount do
         local player = C.boxList[i].player
         local px = math.floor(player:getX())
         local py = math.floor(player:getY())
-        local pz = math.floor(player:getZ())
-        local distance = math.max(math.abs(px - x), math.abs(py - y))
-        if distance < minPlayerDistance then return false, "near_player" end
-        if distance <= SIGHT_RADIUS then
-            local result = LosUtil.lineClear(C.cell, px, py, pz, x, y, z, false)
-            if tostring(result) ~= "Blocked" then return false, "in_player_view" end
-        end
+        if math.max(math.abs(px - x), math.abs(py - y)) < distance then return true end
     end
-    return true
+    return false
 end
 
 local function playerBox(player)
@@ -179,16 +192,17 @@ local function advanceNearby(box, focus, ring)
     end
 end
 
-local function seedSearch(box, radius, now)
+local function seedSearch(box, radius, exclusionDistance, now)
     local chunkX, chunkY = math.floor(box.px / CHUNK_WIDTH), math.floor(box.py / CHUNK_WIDTH)
     local search = box.decaySearch
-    if search and search.x == chunkX and search.y == chunkY and search.radius == radius then
+    if search and search.x == chunkX and search.y == chunkY and search.radius == radius
+        and search.exclusionDistance == exclusionDistance then
         if not search.retryAt then return search end
         if now < search.retryAt then return end
     end
 
     search = {
-        x = chunkX, y = chunkY, radius = radius,
+        x = chunkX, y = chunkY, radius = radius, exclusionDistance = exclusionDistance,
         chunkRadius = math.ceil(radius / CHUNK_WIDTH),
         playerTile = (box.py % CHUNK_WIDTH) * CHUNK_WIDTH + box.px % CHUNK_WIDTH,
         tile = 0, ring = 0, offset = 0,
@@ -222,30 +236,42 @@ local function advanceSearchChunk(search, now)
 end
 
 local function decaySquare(state, cfg, overBudget, ruleStep, building)
-    if not state.started then
+    local storyPhase = state.storyPhase
+    if not storyPhase and not state.sweepAllowsEdit and not state.started then
         state.started = true
         countTrace("jobsStarted")
     end
     local x, y, z = state.x, state.y, state.z
-    local radius = math.floor(cfg.optimization.radius)
+    local distance = minimumPlayerDistance(cfg)
     local square = C.cell:getGridSquare(x, y, z)
     if not square then return "square_unloaded" end
     if not square:getFloor() then return "no_floor" end
     if building and square:getBuildingDef() ~= building then return "outside_building" end
-    if Progress.read(square) == Progress.COMPLETE and not Rules.TYL_HasCompletedWork(square, cfg) and not state.roadWear then
+    if not storyPhase and Progress.read(square) == Progress.COMPLETE
+        and not Rules.TYL_HasCompletedWork(square, cfg) and not state.roadWear then
         return finishJob("jobExit.already_complete")
     end
 
     local started = U.TYL_NowMs()
-    if cfg.decayRequireHidden then
-        local outside, reason = outsidePlayerView(x, y, z, radius)
-        if not outside then return reason end
+    if isNearPlayer(x, y, distance) then return "near_player" end
+    if state.classifiedBuildings and not state.checkedBuilding then
+        local definition = square:getBuildingDef()
+        if definition then
+            local id = definition:getIDString()
+            if not state.classifiedBuildings[id] then
+                if not SurvivorBuildings.isClaimed(definition) then
+                    SurvivorBuildings.classify(definition, cfg.survivorBuildingPercentage)
+                end
+                state.classifiedBuildings[id] = true
+            end
+        end
+        state.checkedBuilding = true
     end
     C.decayCanEdit = function(targetX, targetY, targetZ)
         if state.unloaded then return false end
-        if building then
-            if targetZ <= 0 then return false end
-        elseif targetZ ~= 0 then
+        if state.sweepAllowsEdit then
+            if not state.sweepAllowsEdit(targetX, targetY) then return false end
+        elseif not building and targetZ ~= 0 then
             return false
         end
         local live = C.cell:getGridSquare(targetX, targetY, targetZ)
@@ -257,14 +283,19 @@ local function decaySquare(state, cfg, overBudget, ruleStep, building)
             if live ~= square then state.unloaded = true end
             return not state.unloaded
         end
-        if building and live:getBuildingDef() ~= building then return false end
-        if cfg.decayRequireHidden then
-            return outsidePlayerView(targetX, targetY, targetZ, radius)
+        if building then
+            local targetBuilding = live:getBuildingDef()
+            if targetBuilding ~= building then
+                -- An exterior board may attach to the other side of this opening.
+                local adjacentExterior = storyPhase and not targetBuilding and targetZ == z
+                    and math.abs(targetX - x) + math.abs(targetY - y) == 1
+                if not adjacentExterior or (isServer() and SafeHouse.getSafeHouse(live)) then return false end
+            end
         end
-        return true
+        return not isNearPlayer(targetX, targetY, distance)
     end
     local stageEdits
-    if trace then
+    if trace and not storyPhase and not state.sweepAllowsEdit then
         stageEdits = {}
         state.stageName, state.stageResult, state.markedComplete, state.alreadyComplete = nil, nil, nil, nil
         state.roadDeferred, state.roadMigrated = nil, nil
@@ -288,6 +319,7 @@ local function decaySquare(state, cfg, overBudget, ruleStep, building)
         return "mutation_failed"
     end
     if state.stageFailed then return "mutation_failed" end
+    if storyPhase then return finished end
     if not finished then
         countTrace("checkpointsAdvanced")
         return false
@@ -304,9 +336,26 @@ end
 
 local buildings = BuildingDecay.new(BPLib.Jobs.forMod(OWNER .. ".building"), serviceNow, countTrace, decaySquare)
 
-local function decayLoadingChunk(chunk, cfg, overBudget)
+function M.TYL_PrepareRegionDecay()
+    if not C.gmdReady then return end
+    local cfg = Data.TYL_GetConfig()
+    if not cfg or cfg._sbxPending or cfg.optimization.radius < 1 then return end
+    C.cell = C.apiCell()
+    if not C.cell then return end
+    if C.boxCount > 0 then MP.TYL_UpdatePlayerBoxes() end
+    return C.cell, cfg
+end
+
+function M.TYL_DecayRegionSquare(state, cfg, overBudget)
+    local result = decaySquare(state, cfg, overBudget, Rules.TYL_DecayStep)
+    if result == "no_floor" then return true end
+    if type(result) == "string" or state.roadDeferred or state.snapshotDeferred then return "retry" end
+    return result
+end
+
+local function decayLoadingChunk(chunk, cfg, overBudget, handledBySweep)
     if chunk:getMinLevel() > 0 or chunk:getMaxLevel() < 0 then return end
-    local radius = math.floor(cfg.optimization.radius)
+    local distance = minimumPlayerDistance(cfg)
     local originX, originY
     C.decaySquareAt = function(x, y, z)
         local localX, localY = x - originX, y - originY
@@ -316,7 +365,7 @@ local function decayLoadingChunk(chunk, cfg, overBudget)
     end
     C.decayCanEdit = function(x, y, z)
         return z == 0 and C.decaySquareAt(x, y, z) ~= nil
-            and (not cfg.decayRequireHidden or outsidePlayerView(x, y, z, radius))
+            and not isNearPlayer(x, y, distance)
     end
 
     for localY = 0, CHUNK_WIDTH - 1 do
@@ -324,8 +373,12 @@ local function decayLoadingChunk(chunk, cfg, overBudget)
             if overBudget() then return end
             local square = chunk:getGridSquare(localX, localY, 0)
             if square and square:getFloor() then
-                buildings.discover(square, cfg)
                 local x, y = square:getX(), square:getY()
+                if handledBySweep then
+                    if handledBySweep(x, y) then return end
+                    handledBySweep = nil
+                end
+                buildings.discover(square, cfg)
                 originX, originY = x - localX, y - localY
                 if C.decayCanEdit(x, y, 0)
                     and (Progress.read(square) ~= Progress.COMPLETE or Rules.TYL_HasCompletedWork(square, cfg))
@@ -352,7 +405,7 @@ function M.TYL_ResetLoadDecayBudget()
     loadDecayRemaining = LOAD_DECAY_BUDGET_MS
 end
 
-function M.TYL_DecayOnChunkLoad(chunk)
+function M.TYL_DecayOnChunkLoad(chunk, handledBySweep)
     if loadDecayRemaining <= 0 then
         countTrace("loadChunksSkippedBudget")
         return
@@ -368,9 +421,9 @@ function M.TYL_DecayOnChunkLoad(chunk)
         if not cfg or cfg._sbxPending or cfg.optimization.radius < 1 then return end
         C.cell = C.apiCell()
         if not C.cell then return end
-        if cfg.decayRequireHidden then MP.TYL_UpdatePlayerBoxes() end
+        if cfg.decayRequireDistance then MP.TYL_UpdatePlayerBoxes() end
         U.TYL_ClearTickCaches()
-        NativeSync.withSnapshot(function() decayLoadingChunk(chunk, cfg, overBudget) end)
+        NativeSync.withSnapshot(function() decayLoadingChunk(chunk, cfg, overBudget, handledBySweep) end)
     end)
     C.decayWork, C.decayCanEdit, C.decaySquareAt = nil, nil, nil
     U.TYL_ClearTickCaches()
@@ -444,7 +497,11 @@ runPatch = function(patch, overBudget)
             target.ticket = patch.ticket
             local result = decaySquare(target, cfg, overBudget, Rules.TYL_DecayStep)
             patch.lastEdit = target.lastEdit or patch.lastEdit
-            if type(result) == "string" then return rollNewSeed(patch, box, result) end
+            if result == "near_player" then
+                countTrace("patchSkip." .. result)
+            elseif type(result) == "string" then
+                return rollNewSeed(patch, box, result)
+            end
             if result then patch.target = nil end
         end
         if not patch.target then
@@ -480,7 +537,7 @@ local function servicePatches()
     end
 end
 
-local function queueCandidate(cfg, box, x, y, z, nearby, radius, now, square)
+local function queueCandidate(cfg, box, x, y, z, nearby, exclusionDistance, now, square)
     if not square then
         countTrace("probeSkip.missing_square")
         return false
@@ -504,20 +561,12 @@ local function queueCandidate(cfg, box, x, y, z, nearby, radius, now, square)
         countTrace("probeSkip.already_queued")
         return false
     end
-    if cfg.decayRequireHidden then
-        local outside, reason = outsidePlayerView(x, y, z, radius)
-        if not outside then
-            countTrace("probeSkip." .. reason)
-            return false
-        end
-    end
-
     local seed = {x = x, y = y, z = z, edited = {}}
     local targets = {seed}
     for i = 2, #PATCH_OFFSETS do
         local offset = PATCH_OFFSETS[i]
         local nx, ny = x + offset[1], y + offset[2]
-        if inRange(box, nx, ny, cfg) then
+        if inRange(box, nx, ny, cfg) and not nearbyPlayer(nx, ny, nx, ny, exclusionDistance) then
             local neighbor = C.cell:getGridSquare(nx, ny, z)
             if neighbor and neighbor:getFloor() and (Progress.read(neighbor) ~= Progress.COMPLETE
                 or Rules.TYL_HasCompletedWork(neighbor, cfg)) then
@@ -539,6 +588,11 @@ local function hasPatch(player)
         if patches[i].player == player then return true end
     end
     return false
+end
+
+local function groundChunk(x, y)
+    local chunk = C.cell:getChunkForGridSquare(x, y, 0)
+    if chunk and chunk:getMinLevel() <= 0 and chunk:getMaxLevel() >= 0 then return chunk end
 end
 
 local function scheduleDecay(cfg, now)
@@ -570,11 +624,19 @@ local function scheduleDecay(cfg, now)
         countTrace("scheduleSkip.empty_range")
         return
     end
+    local exclusionDistance = minimumPlayerDistance(cfg)
+    if exclusionDistance > 0 then
+        -- Keep discovering the building beneath the player even though it is excluded as a seed.
+        local underPlayer = C.cell:getGridSquare(box.px, box.py, 0)
+        if underPlayer and underPlayer:getFloor() then buildings.discover(underPlayer, cfg) end
+    end
 
     local focus = box.decayFocus
     if focus and (math.abs(focus.x - box.px) > radius + NEARBY_RADIUS
         or math.abs(focus.y - box.py) > radius + NEARBY_RADIUS
         or focus.z ~= 0
+        or nearbyPlayer(focus.x - NEARBY_RADIUS, focus.y - NEARBY_RADIUS,
+            focus.x + NEARBY_RADIUS, focus.y + NEARBY_RADIUS, exclusionDistance)
         or not C.cell:getChunkForGridSquare(
             focus.x - focus.x % CHUNK_WIDTH, focus.y - focus.y % CHUNK_WIDTH, focus.z))
     then
@@ -582,7 +644,9 @@ local function scheduleDecay(cfg, now)
     end
 
     local loadedX, loadedY, chunk
-    for _ = 1, CANDIDATE_PROBES do
+    local probes = 0
+    for _ = 1, MAX_SCAN_ADVANCES do
+        if probes >= CANDIDATE_PROBES then break end
         if BPLib.Jobs.checkpoint() then
             countTrace("scheduleYield.seed_budget")
             return
@@ -594,7 +658,11 @@ local function scheduleDecay(cfg, now)
             local x, y, z = focus.x + offset[1], focus.y + offset[2], focus.z
             local result
             if inRange(box, x, y, cfg) then
-                result = queueCandidate(cfg, box, x, y, z, true, radius, now, C.cell:getGridSquare(x, y, z))
+                if not nearbyPlayer(x, y, x, y, exclusionDistance) then
+                    probes = probes + 1
+                    result = queueCandidate(cfg, box, x, y, z, true, exclusionDistance, now,
+                        C.cell:getGridSquare(x, y, z))
+                end
             else
                 countTrace("probeSkip.local_out_of_range")
             end
@@ -602,31 +670,46 @@ local function scheduleDecay(cfg, now)
             advanceNearby(box, focus, ring)
             if result then return end
         else
-            local search = seedSearch(box, radius, now)
+            local search = seedSearch(box, radius, exclusionDistance, now)
             if not search then return end
             local chunkX, chunkY = searchChunk(search)
-            if chunkX ~= loadedX or chunkY ~= loadedY then
-                loadedX, loadedY = chunkX, chunkY
-                chunk = C.cell:getChunkForGridSquare(chunkX, chunkY, 0)
-                if chunk and (chunk:getMinLevel() > 0 or chunk:getMaxLevel() < 0) then chunk = nil end
-            end
-            if not chunk then
-                countTrace("probeSkip.chunk_unloaded")
+            if nearbyPlayer(chunkX, chunkY, chunkX + CHUNK_WIDTH - 1, chunkY + CHUNK_WIDTH - 1, exclusionDistance) then
+                countTrace("seedSkip.near_player_chunk")
                 advanceSearchChunk(search, now)
             else
-                local tile = search.tile
-                if search.ring == 0 then tile = (tile + search.playerTile) % (CHUNK_WIDTH * CHUNK_WIDTH) end
-                local localX = tile % CHUNK_WIDTH
-                local localY = math.floor(tile / CHUNK_WIDTH)
-                local x, y = chunkX + localX, chunkY + localY
-                local result
-                if inRange(box, x, y, cfg) then
-                    result = queueCandidate(cfg, box, x, y, 0, false, radius, now, chunk:getGridSquare(localX, localY, 0))
+                if chunkX ~= loadedX or chunkY ~= loadedY then
+                    loadedX, loadedY = chunkX, chunkY
+                    chunk = groundChunk(chunkX, chunkY)
                 end
-                if result == "rejected" then return end
-                search.tile = search.tile + 1
-                if search.tile == CHUNK_WIDTH * CHUNK_WIDTH then advanceSearchChunk(search, now) end
-                if result then return end
+                if not chunk then
+                    probes = probes + 1
+                    countTrace("probeSkip.chunk_unloaded")
+                    advanceSearchChunk(search, now)
+                else
+                    local tile = search.tile
+                    if search.ring == 0 and exclusionDistance == 0 then
+                        tile = (tile + search.playerTile) % (CHUNK_WIDTH * CHUNK_WIDTH)
+                    end
+                    local localX = tile % CHUNK_WIDTH
+                    local localY = math.floor(tile / CHUNK_WIDTH)
+                    local x, y = chunkX + localX, chunkY + localY
+                    local result
+                    local nearby = nearbyPlayer(x, y, x, y, exclusionDistance)
+                    if nearby then
+                        -- Continue at the first column outside this player's exclusion rectangle.
+                        search.tile = search.tile + math.min(CHUNK_WIDTH - localX, nearby.px + exclusionDistance - x)
+                    else
+                        if inRange(box, x, y, cfg) then
+                            probes = probes + 1
+                            result = queueCandidate(cfg, box, x, y, 0, false, exclusionDistance, now,
+                                chunk:getGridSquare(localX, localY, 0))
+                        end
+                        if result == "rejected" then return end
+                        search.tile = search.tile + 1
+                    end
+                    if search.tile == CHUNK_WIDTH * CHUNK_WIDTH then advanceSearchChunk(search, now) end
+                    if result then return end
+                end
             end
             if search.retryAt then return end
         end
@@ -645,9 +728,10 @@ local function maintainWorld()
     local started = trace and U.TYL_NowMs()
     local prune = pruneRequested
     pruneRequested = false
-    if cfg.decayRequireHidden then
-        C.decayCanEdit = function(x, y, z)
-            return outsidePlayerView(x, y, z, radius)
+    local distance = minimumPlayerDistance(cfg)
+    if distance > 0 then
+        C.decayCanEdit = function(x, y)
+            return not isNearPlayer(x, y, distance)
         end
     end
     local ok, err = pcall(NativeSync.batch, function()

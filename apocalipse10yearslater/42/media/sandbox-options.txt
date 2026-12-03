@@ -598,6 +598,14 @@ option TYL.decayOnChunkLoad
     translation = TYL_decayOnChunkLoad,
 }
 
+option TYL.autoLoadRegionsWhenEmpty
+{
+    type = boolean,
+    default = false,
+    page = TYLPerformance,
+    translation = TYL_autoLoadRegionsWhenEmpty,
+}
+
 option TYL.decayRequireHidden
 {
     type = boolean,
