@@ -1,88 +1,26 @@
 local C = require("Core/TYL_Cache")
 local Bar = require("Urban/TYL_Barricades")
 local Interior = require("Urban/TYL_Interior")
+local Catalog = require("Urban/TYL_SurvivorStoryCatalog")
 local U = require("Core/TYL_Utils")
 
 local M = {}
-local DATA_KEY = "TYLSurvivorStoriesV1"
 local OPENING_TAG = "TYLStoryOpeningV1"
 
-local function zombie(count, outfit, female)
-    return {kind = "zombie", count = count, outfit = outfit, female = female}
-end
-
-local function bodies(count, kind, heldItem)
-    return {kind = kind or "human", count = count, heldItem = heldItem}
-end
-
-local living = {livingroom = true}
-local kitchen = {kitchen = true, diningroom = true}
-local domestic = {livingroom = true, kitchen = true, diningroom = true}
-local garage = {garage = true, garagestorage = true, shed = true}
-
--- The encounter layouts and container bundles are TYL variants of the story themes.
-local stories = {
-    {id = "deadDrunk", weight = 10, rooms = domestic, entities = {bodies(1, "human", "Base.BeerCanEmpty")},
-        loot = {"Whiskey", "WineBox", "Peanuts"}},
-    {id = "bathroomZed", weight = 12, rooms = {bathroom = true}, entities = {zombie(1, "Bathrobe"), zombie(1, "Naked")},
-        loot = {"BathTowel", "Soap2", "Bandage"}, boards = 15},
-    {id = "bedroomZed", weight = 7, rooms = {bedroom = true}, entities = {zombie(2, "Naked")},
-        loot = {"Pillow", "Sheet", "SewingKit"}, boards = 15},
-    {id = "footballNight", weight = 5, rooms = living, entities = {zombie(4, "SportsFan", 10)},
-        loot = {"Crisps", "Pop", "BeerCan"}},
-    {id = "henDo", weight = 2, rooms = living, entities = {zombie(4, "Party", 100), zombie(1, "Naked", 0)},
-        loot = {"Wine2", "Chocolate", "Crisps2"}},
-    {id = "stagDo", weight = 2, rooms = living, entities = {zombie(4, "Party", 0), zombie(1, "NakedVeil", 100)},
-        loot = {"Whiskey", "Cigar", "Crisps3"}},
-    {id = "studentNight", weight = 4, rooms = domestic, entities = {zombie(3, "Party"), zombie(1, "Naked")},
-        loot = {"Notebook", "Pencil", "Pop2"}},
-    {id = "pokerNight", weight = 4, rooms = kitchen, entities = {zombie(3), zombie(1, "PokerDealer", 0)},
-        loot = {"CardDeck", "Money", "CigaretteSingle"}, junk = 20},
-    {id = "suicidePact", weight = 7, rooms = domestic, entities = {bodies(2)},
-        loot = {"Sheet", "Notebook", "WaterBottle"}, boards = 25},
-    {id = "prisonEscape", weight = 3, rooms = domestic, entities = {zombie(3, "InmateEscaped", 0)},
-        loot = {"Rope", "DuctTape", "Bag_DuffelBagTINT"}, junk = 35},
-    {id = "prisonEscapeWithPolice", weight = 2, rooms = domestic,
-        entities = {zombie(2, "InmateEscaped", 0), zombie(2, "Police")},
-        loot = {"Rope", "DuctTape", "WalkieTalkie4"}, boards = 40, junk = 25},
-    {id = "skeletonPsycho", weight = 1, rooms = domestic,
-        entities = {bodies(2, "skeleton"), zombie(1, "MadScientist")},
-        loot = {"Gloves_Surgical", "Disinfectant", "Sheet"}, junk = 55},
-    {id = "corpsePsycho", weight = 1, rooms = domestic,
-        entities = {bodies(3), zombie(1, "MadScientist")},
-        loot = {"Gloves_Surgical", "Garbagebag", "Disinfectant"}, junk = 55},
-    {id = "policeAtHouse", weight = 4, rooms = domestic,
-        entities = {zombie(2, "Police"), zombie(1), bodies(1)},
-        loot = {"HolsterSimple", "WalkieTalkie4", "HandTorch"}, boards = 45},
-    {id = "houseParty", weight = 4, rooms = living, entities = {zombie(5, "Party")},
-        loot = {"Cupcake", "Pop3", "CakeSlice"}},
-    {id = "tinFoilHatFamily", weight = 2, rooms = domestic, entities = {zombie(3, "TinFoilHat")},
-        loot = {"RadioBlack", "Battery", "TinnedBeans"}, boards = 65, junk = 20},
-    {id = "hockeyPsycho", weight = 1, rooms = domestic,
-        entities = {zombie(1, "HockeyPsycho", 0), bodies(2)},
-        loot = {"IceHockeyStick", "Hat_HockeyMask", "DuctTape"}, boards = 35, junk = 30},
-    {id = "bandPractice", weight = 10, rooms = garage, entities = {zombie(3, "Rocker", 20)},
-        loot = {"GuitarAcoustic", "Harmonica", "Microphone"}, junk = 20},
-}
-
-local byId, totalWeight = {}, 0
-for _, story in ipairs(stories) do
-    byId[story.id] = story
-    totalWeight = totalWeight + story.weight
-end
-
-function M.getOrRoll(buildingID)
-    local records = ModData.getOrCreate(DATA_KEY)
+function M.getOrRoll(building, buildingID, pool)
+    local records = ModData.getOrCreate(Catalog.RECORDS_KEY)
     local record = records[buildingID]
-    if record then return record, byId[record.id], false end
+    if record then return record, pool.byId[record.id], false end
 
-    local selection = ZombRand(totalWeight)
+    local selection = ZombRand(pool.weight)
     local roll = selection
-    for _, story in ipairs(stories) do
+    for _, story in ipairs(pool.stories) do
         if roll < story.weight then
             record = {id = story.id, spawned = {}, spawnSquares = {}, lootAdded = {}}
+            local anchors = pool.anchors[story.id]
+            if anchors then record.scope = Catalog.pickScope(building, story, anchors) end
             records[buildingID] = record
-            return record, story, true, selection, totalWeight
+            return record, story, true, selection, pool.weight
         end
         roll = roll - story.weight
     end
@@ -112,7 +50,7 @@ end
 local function placeOccupant(square, state, key)
     local encounter = state.encounter
     local story, record = encounter.story, encounter.record
-    if record.spawnSquares[key] or (encounter.hasPreferredRoom and not story.rooms[state.roomName]) then return end
+    if record.spawnSquares[key] or not state.storyRoom then return end
 
     for i, entry in ipairs(story.entities) do
         local slot = tostring(i)
@@ -157,6 +95,14 @@ local function addLoot(objects, record, loot)
     end
 end
 
+local function isScopeBoundary(opposite, building, scope)
+    local oppositeBuilding = opposite:getBuildingDef()
+    if oppositeBuilding ~= building then return not oppositeBuilding end
+    if not scope then return false end
+    local room = opposite:getRoomDef()
+    return not room or not scope[room:getIDString()]
+end
+
 local function reinforceOpening(square, objects, cfg, state, story)
     if cfg.viewpointCompatibility or not cfg.optimization.barricades then return end
     if square:hasModData() and square:getModData()[OPENING_TAG] == story.id then return end
@@ -165,14 +111,14 @@ local function reinforceOpening(square, objects, cfg, state, story)
         if U.TYL_InstanceOf(obj, "IsoWindow") or U.TYL_InstanceOf(obj, "IsoDoor") then
             local opposite = obj:getOppositeSquare()
             if not opposite then return "square_unloaded" end
-            if opposite:getBuildingDef() ~= state.building then
-                if opposite:getBuildingDef() or (isServer() and SafeHouse.getSafeHouse(opposite)) then return end
+            if isScopeBoundary(opposite, state.building, state.encounter.record.scope) then
+                if isServer() and SafeHouse.getSafeHouse(opposite) then return end
                 if not C.decayCanEdit(opposite:getX(), opposite:getY(), opposite:getZ()) then return "near_player" end
                 local roll = U.TYL_Hash2D(state.x, state.y, 6511 + state.z * 31) * 100
                 if roll < (story.boards or 0) then
                     if cfg.barricadePercentage > 0 then Interior.TYL_ProcessBarricade(square, obj, cfg, true) end
                 elseif roll < (story.boards or 0) + (story.junk or 0) then
-                    Bar.TYL_ProcessSquareBarricades(square, cfg, state.x, state.y, state.z, true)
+                    Bar.TYL_ProcessSquareBarricades(square, cfg, state.x, state.y, state.z, obj)
                 end
                 square:getModData()[OPENING_TAG] = story.id
                 return

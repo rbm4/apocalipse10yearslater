@@ -3,6 +3,7 @@ local Data = require("Core/TYL_Data")
 local Rules = require("Core/TYL_Ruleset")
 local SurvivorBuildings = require("Core/TYL_SurvivorBuildings")
 local Stories = require("Urban/TYL_SurvivorStories")
+local StoryCatalog = require("Urban/TYL_SurvivorStoryCatalog")
 
 local M = {}
 local MAX_QUEUED = 4
@@ -55,22 +56,11 @@ function M.new(jobs, now, count, decaySquare)
 
         local rooms = job.building:getRooms()
         local encounter = job.encounter
-        if encounter and encounter.roomProbe then
-            while encounter.roomProbe < rooms:size() and not overBudget() do
-                local room = rooms:get(encounter.roomProbe)
-                encounter.roomProbe = encounter.roomProbe + 1
-                if encounter.story.rooms[room:getName()] then
-                    encounter.hasPreferredRoom = true
-                    break
-                end
-            end
-            if not encounter.hasPreferredRoom and encounter.roomProbe < rooms:size() then return false end
-            encounter.roomProbe = nil
-        end
+        local scope = encounter and encounter.record.scope
         local loadedChunks = {}
         while not overBudget() do
             if job.room >= rooms:size() then
-                if encounter and not job.partial then
+                if encounter and not job.storyPartial then
                     encounter.record.done = true
                     encounter.record.completedSquares = nil
                     job.storyFinished = true
@@ -81,7 +71,11 @@ function M.new(jobs, now, count, decaySquare)
             local room = rooms:get(job.room)
             local z = room:getZ()
             local rects = room:getRects()
-            if job.rect >= rects:size() then
+            if encounter and job.rect == 0 and not job.bounds then
+                job.storyArea = not scope or scope[room:getIDString()]
+                job.storyRoom = job.storyArea and StoryCatalog.matchesRoom(encounter.story, room)
+            end
+            if job.rect >= rects:size() or (job.scopeOnly and not job.storyArea) then
                 job.room, job.rect = job.room + 1, 0
             else
                 if not job.bounds then
@@ -104,13 +98,14 @@ function M.new(jobs, now, count, decaySquare)
                     local state = job.target
                     if not loaded then
                         job.partial, job.target = true, nil
+                        if job.storyArea then job.storyPartial = true end
                         job.unloadedSpans = job.unloadedSpans + 1
                         job.x = chunkX + CHUNK_WIDTH
                     else
                         if not state then
                             state = {x = job.x, y = job.y, z = z, building = job.building,
                                 survivor = job.survivor, edited = {}, ticket = job.ticket,
-                                encounter = encounter, roomName = encounter and room:getName()}
+                                encounter = encounter, storyRoom = job.storyRoom}
                             job.target = state
                         end
                         local rule = state.storyPhase and Stories.step or decayBuildingSquare
@@ -119,6 +114,7 @@ function M.new(jobs, now, count, decaySquare)
                             if done == "square_unloaded" or done == "near_player"
                                 or done == "mutation_failed" or state.roadDeferred then
                                 job.partial = true
+                                if job.storyArea then job.storyPartial = true end
                                 job.deferredTiles = job.deferredTiles + 1
                             end
                             if state.markedComplete and not state.storyPhase then
@@ -127,7 +123,7 @@ function M.new(jobs, now, count, decaySquare)
                             elseif state.storyPhase and done == true then
                                 job.storyTiles = job.storyTiles + 1
                             end
-                            if done == true and encounter and not state.storyPhase
+                            if done == true and job.storyArea and not state.storyPhase
                                 and not Stories.squareComplete(encounter.record, state) then
                                 state.storyPhase = true
                             else
@@ -150,7 +146,7 @@ function M.new(jobs, now, count, decaySquare)
             count("buildingDiscoveriesSkippedSafehouse")
             return
         end
-        local survivor, rolled = SurvivorBuildings.classify(
+        local survivor, rolled, pool = SurvivorBuildings.classify(
             building, cfg.survivorBuildingPercentage, cfg.survivorBuildingInterval, cfg.perfLog)
         if rolled then
             count("survivorBuildingsRolled")
@@ -175,7 +171,7 @@ function M.new(jobs, now, count, decaySquare)
         local job = {id = id, building = building, survivor = survivor, room = 0, rect = 0,
             tiles = 0, storyTiles = 0, unloadedSpans = 0, deferredTiles = 0}
         if survivor then
-            local record, story, rolledStory, roll, weight = Stories.getOrRoll(id)
+            local record, story, rolledStory, roll, weight = Stories.getOrRoll(building, id, pool)
             if rolledStory then
                 count("survivorStoryRolled." .. story.id)
                 if cfg.perfLog then
@@ -183,7 +179,8 @@ function M.new(jobs, now, count, decaySquare)
                 end
             end
             if story and not record.done then
-                job.encounter = {record = record, story = story, roomProbe = 0, spawnFailed = {}}
+                job.encounter = {record = record, story = story, spawnFailed = {}}
+                job.scopeOnly = groundOnly and record.scope ~= nil
             elseif groundOnly then
                 return
             end

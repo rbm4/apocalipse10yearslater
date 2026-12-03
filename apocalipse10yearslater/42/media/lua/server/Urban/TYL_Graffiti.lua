@@ -92,7 +92,7 @@ function M.apply(square, cfg, x, y, z)
     end
     local building = square:getBuildingDef()
     local chance = cfg.graffitiPercentage
-    if SurvivorBuildings.isSurvivor(building) then chance = math.min(100, chance * 2) end
+    if SurvivorBuildings.hasBuildingWideEffects(building) then chance = math.min(100, chance * 2) end
 
     local face = wallAt(square, north) and north or west
     local seed = 1709 + 37 * z + (face.north and 0 or 13)

@@ -930,7 +930,9 @@ local function TYL_ProcessSquareBarricades(square, cfg, px, py, pz, storyOpening
     local opening = nil
 
     for i = 1, objects.n do
-        opening = TYL_BarOpening(objects[i], names[i])
+        if not storyOpening or objects[i] == storyOpening then
+            opening = TYL_BarOpening(objects[i], names[i])
+        end
 
         if opening then
             break
@@ -945,7 +947,7 @@ local function TYL_ProcessSquareBarricades(square, cfg, px, py, pz, storyOpening
 
     local building = TYL_BarBuildingAt(square, x, y, z)
     local definition = square:getBuildingDef() or (building and building:getDef())
-    if not SurvivorBuildings.isSurvivor(definition) then
+    if not storyOpening and not SurvivorBuildings.hasBuildingWideEffects(definition) then
         if percentage <= 0 then return end
         if building and building.getId then
             local bid = building:getId()
