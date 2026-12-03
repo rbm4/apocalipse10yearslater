@@ -1,5 +1,6 @@
 local TYL_C = require("Core/TYL_Cache")
 local Cfg = require("Core/TYL_Data")
+local NativeSync = require("Core/TYL_NativeSync")
 local U = require("Core/TYL_Utils")
 local Cluster = require("Vegetation/TYL_Cluster")
 
@@ -964,6 +965,9 @@ local function TYL_ProcessSquareBarricades(square, cfg, px, py, pz)
     if TYL_Hash2D(x, y, 913) * 100 >= openingPct then
         return
     end
+
+    -- The house barricade can add networked loot and modify an adjacent opening.
+    if NativeSync.isSnapshot() then return "deferred" end
 
     if TYL_BarAlreadyOn(square, objects, names) then
         return

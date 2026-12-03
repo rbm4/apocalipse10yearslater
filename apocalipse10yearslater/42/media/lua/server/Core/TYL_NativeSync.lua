@@ -1,5 +1,18 @@
 local M = {}
 local pending
+local snapshot = false
+
+function M.isSnapshot()
+    return snapshot
+end
+
+function M.withSnapshot(fn)
+    local previous = snapshot
+    snapshot = true
+    local ok, err = pcall(fn)
+    snapshot = previous
+    if not ok then error(err, 0) end
+end
 
 local function sendSprite(obj, square)
     if obj:getSquare() == square and obj:getObjectIndex() >= 0 then
@@ -15,7 +28,7 @@ local function flushSprites(square, objects)
 end
 
 function M.sprite(obj)
-    if not isServer() then return end
+    if snapshot or not isServer() then return end
     local square = obj:getSquare()
     if not square then return end
 
@@ -32,7 +45,7 @@ function M.sprite(obj)
 end
 
 function M.squareData(square)
-    if not isServer() then return end
+    if snapshot or not isServer() then return end
     if pending then
         pending.squareData[square] = true
     else
@@ -42,6 +55,7 @@ end
 
 -- Finish sprite edits before a native add or removal shifts object indices.
 function M.flushSquare(square)
+    if snapshot then return end
     local objects = pending and pending.sprites[square]
     if not objects then return end
     pending.sprites[square] = nil
@@ -50,7 +64,7 @@ end
 
 -- Flush on both success and failure. Each batch ends before the worker yields to BPLib.
 function M.batch(fn, ...)
-    if not isServer() or pending then return fn(...) end
+    if snapshot or not isServer() or pending then return fn(...) end
 
     local batch = {sprites = {}, squareData = {}}
     pending = batch

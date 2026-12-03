@@ -1079,7 +1079,8 @@ function DF.MigrateLegacy(square, x, y, z)
                 pcall(function() obj = IsoObject.new(cell, square, orig) end)
                 if obj then
                     NativeSync.flushSquare(square)
-                    local ok = pcall(square.transmitAddObjectToSquare, square, obj, 0)
+                    local add = NativeSync.isSnapshot() and square.AddTileObject or square.transmitAddObjectToSquare
+                    local ok = pcall(add, square, obj, 0)
                         and square:getObjects():contains(obj)
                     changed = ok or changed
                 end

@@ -345,6 +345,7 @@ local function TYL_OD_SquareExposed(square, indoorOnly, cache, px, py, pz)
 end
 
 local function TYL_OD_Transmit(obj)
+    if NativeSync.isSnapshot() then return end
     if obj.transmitModData then
         pcall(function()
             obj:transmitModData()

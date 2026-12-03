@@ -665,7 +665,7 @@ TYL_C.STAGE_NAMES = { "vegfix", "nature", "objects", "damaged", "barricades", "o
 local function TYL_RunStage(name, fn, square, cfg, x, y, z, part)
     local sm = TYL_C.stageMs
     local t0 = sm and TYL_NowMs() or 0
-    local ok, err = pcall(fn, square, cfg, x, y, z, part)
+    local ok, result = pcall(fn, square, cfg, x, y, z, part)
     if sm then
         sm[name] = (sm[name] or 0) + (TYL_NowMs() - t0)
     end
@@ -673,10 +673,10 @@ local function TYL_RunStage(name, fn, square, cfg, x, y, z, part)
         TYL_C.stats.stageFails = (TYL_C.stats.stageFails or 0) + 1
         if TYL_C.stats.stageFails <= 5 then
             print("TYL: " .. name .. " stage failed at " .. tostring(x) .. "," .. tostring(y) .. "," .. tostring(z)
-                .. " - " .. tostring(err))
+                .. " - " .. tostring(result))
         end
     end
-    return ok
+    return ok, result
 end
 
 TYL_C.holdable = function(nm)
@@ -755,6 +755,8 @@ local function TYL_SpawnAnimalNow(x, y, z, animalType, breed, entry, validDefs)
     end
 end
 
+local ANIMAL_PENDING = "TYLAnimalPending"
+
 local function TYL_ProcessSquareNature(square, cfg, px, py, pz, part)
     if not square then
         return
@@ -768,8 +770,13 @@ local function TYL_ProcessSquareNature(square, cfg, px, py, pz, part)
 
     if part == "animal" then
         if not TYL_ZInLimit(z, TYL_DATA.GROUND_MAX_Z) then return end
-        if cfg.optimization.animals and cfg.animalsPercentage >= TYL_Random(random_instance, 1, 500) then
-            if TYL_Random(random_instance, 1, 20) == 1 and square:isOutside() then
+        local pending = square:hasModData() and square:getModData()[ANIMAL_PENDING]
+        if cfg.optimization.animals and (pending or cfg.animalsPercentage >= TYL_Random(random_instance, 1, 500)) then
+            if (pending or TYL_Random(random_instance, 1, 20) == 1) and square:isOutside() then
+                if NativeSync.isSnapshot() then
+                    square:getModData()[ANIMAL_PENDING] = true
+                    return "deferred"
+                end
                 local validDefs = TYL_GetValidAnimalDefs()
 
                 if validDefs and #validDefs > 0 then
@@ -793,6 +800,7 @@ local function TYL_ProcessSquareNature(square, cfg, px, py, pz, part)
                 end
             end
         end
+        if pending then square:getModData()[ANIMAL_PENDING] = nil end
     end
 
     if part == "clusters" and TYL_CheckSquareOn(terrain) and TYL_Solid(terrain) then
@@ -1018,6 +1026,14 @@ local function TYL_ProcessSquareObjects(square, cfg, px, py, pz)
 
     local names = TYL_NamesAt(objects)
 
+    local snapshot = NativeSync.isSnapshot()
+    if snapshot then
+        for i = 1, objects.n do
+            local obj = objects[i]
+            if obj and Interior.TYL_RequiresLiveObjectDecay(obj, cfg) then return "deferred" end
+        end
+    end
+
     for i = objects.n, 1, -1 do
         local obj = objects[i]
         local spriteName = names[i]
@@ -1076,12 +1092,12 @@ local function TYL_ProcessSquareObjects(square, cfg, px, py, pz)
             end
 
             if not skipObject then
-                TYL_ProcessFenceDamage(square, obj, cfg, px, py, sqZ)
-
-                TYL_ProcessRuinedWindowDoor(square, obj, cfg, px, py, sqZ)
-
-                if cfg.optimization.barricades then
-                    TYL_ProcessBarricade(square, obj, cfg)
+                if not snapshot then
+                    TYL_ProcessFenceDamage(square, obj, cfg, px, py, sqZ)
+                    TYL_ProcessRuinedWindowDoor(square, obj, cfg, px, py, sqZ)
+                    if cfg.optimization.barricades then
+                        TYL_ProcessBarricade(square, obj, cfg)
+                    end
                 end
 
                 if cfg.optimization.generic then
@@ -1146,9 +1162,9 @@ local decayStages = {
     {"baseline", TYL_ApplyBaselineDecay},
 }
 
-local function TYL_FinishDecay(square, state, tracing)
+local function TYL_FinishDecay(square, state)
     Progress.finish(square)
-    if tracing then state.markedComplete = true end
+    state.markedComplete = true
     TYL_C.stats.tiles = TYL_C.stats.tiles + 1
     return true
 end
@@ -1181,7 +1197,7 @@ function M.TYL_DecayStep(square, cfg, state, overBudget)
         if result ~= "finished" then return result == "deferred" end
 
         if stamp ~= Progress.COMPLETE then
-            return TYL_FinishDecay(square, state, tracing)
+            return TYL_FinishDecay(square, state)
         elseif tracing then
             state.roadMigrated = true
         end
@@ -1194,7 +1210,14 @@ function M.TYL_DecayStep(square, cfg, state, overBudget)
     local stage = decayStages[step]
     local disabled = (stage[1] == "barricades" and (not cfg.optimization.barricades or cfg.viewpointCompatibility))
         or (stage[1] == "overgrowth" and (not cfg.optimization.overgrowth or cfg.viewpointCompatibility))
-    local succeeded = disabled or TYL_RunStage(stage[1], stage[2], square, cfg, x, y, z, stage[3])
+    local succeeded, outcome = true, nil
+    if not disabled then
+        succeeded, outcome = TYL_RunStage(stage[1], stage[2], square, cfg, x, y, z, stage[3])
+    end
+    if succeeded and outcome == "deferred" then
+        state.snapshotDeferred = true
+        return true
+    end
     if state.unloaded then return true end
     state.stageFailed = not succeeded
     TYL_C.stats.drained = TYL_C.stats.drained + 1
@@ -1205,7 +1228,7 @@ function M.TYL_DecayStep(square, cfg, state, overBudget)
 
     if step == #decayStages then
         if not succeeded then return true end
-        if not RoadWear.needsWork(square, cfg) then return TYL_FinishDecay(square, state, tracing) end
+        if not RoadWear.needsWork(square, cfg) then return TYL_FinishDecay(square, state) end
         Progress.writeStage(square, step)
         return false
     end

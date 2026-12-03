@@ -194,6 +194,8 @@
  "Sandbox_TYL_optimizationRadius_tooltip": "Horizontal search radius in tiles for the Custom range. A radius of 0 pauses automatic decay.",
  "Sandbox_TYL_verticalRadius": "Vertical Processing Radius",
  "Sandbox_TYL_verticalRadius_tooltip": "Floors above and below the player that are processed.",
+ "Sandbox_TYL_decayOnChunkLoad": "Decay on Chunk Load",
+ "Sandbox_TYL_decayOnChunkLoad_tooltip": "Applies decay as the server loads chunks, with a shared 100 ms budget per server frame.",
  "Sandbox_TYL_perfLog": "Decay Job Trace",
  "Sandbox_TYL_decayRequireHidden": "Require Decay Outside Player View",
  "Sandbox_TYL_decayRequireHidden_tooltip": "Checks line of sight and minimum player distance before automatic decay edits. Off allows decay on visible squares.",

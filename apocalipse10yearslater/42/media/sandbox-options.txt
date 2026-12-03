@@ -590,6 +590,14 @@ option TYL.verticalRadius
     translation = TYL_verticalRadius,
 }
 
+option TYL.decayOnChunkLoad
+{
+    type = boolean,
+    default = true,
+    page = TYLPerformance,
+    translation = TYL_decayOnChunkLoad,
+}
+
 option TYL.decayRequireHidden
 {
     type = boolean,

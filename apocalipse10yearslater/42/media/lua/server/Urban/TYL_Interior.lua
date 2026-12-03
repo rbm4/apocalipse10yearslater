@@ -174,11 +174,7 @@ local function TYL_FenceFamilyMismatch(origName, newName)
     return true
 end
 
-local function TYL_ProcessFenceDamage(square, obj, cfg, px, py, pz)
-    if not obj or cfg.fencePercentage < TYL_Random(random_instance, 1, 101) then
-        return false
-    end
-
+local function TYL_IsBreakableFence(obj)
     local properties = obj:getProperties()
 
     if not properties then
@@ -202,6 +198,17 @@ local function TYL_ProcessFenceDamage(square, obj, cfg, px, py, pz)
     if brokenFences.isBreakableObject and not brokenFences:isBreakableObject(obj) then
         return false
     end
+    return brokenFences
+end
+
+local function TYL_ProcessFenceDamage(square, obj, cfg, px, py, pz)
+    if not obj or cfg.fencePercentage < TYL_Random(random_instance, 1, 101) then
+        return false
+    end
+
+    local brokenFences = TYL_IsBreakableFence(obj)
+    if not brokenFences then return false end
+    local properties = obj:getProperties()
 
     local sprite = obj.getSprite and obj:getSprite()
     local origName = sprite and TYL_ToString(sprite:getName()) or nil
@@ -530,12 +537,12 @@ local function TYL_ProcessDamagedObject(square, obj, cfg)
 
     -- SyncIsoObject addresses an object with a signed byte index.
     local index = obj:getObjectIndex()
-    if index < 0 or (isServer() and index > 127) then return false end
+    if index < 0 or (isServer() and index > 127 and not NativeSync.isSnapshot()) then return false end
     local damagePercent = TYL_Random(random_instance, 25, 90)
 
     obj:setHealth(math.floor(maxHealth * (1 - damagePercent / 100)))
     U.TYL_MarkEditedAt(square:getX(), square:getY(), square:getZ())
-    if isServer() then obj:sync() end
+    if isServer() and not NativeSync.isSnapshot() then obj:sync() end
 
     return true
 end
@@ -604,6 +611,16 @@ local function TYL_IndoorVegOnBlend(square, x, y, z)
 end
 M.TYL_IndoorVegOnBlend = TYL_IndoorVegOnBlend
 TYL_C.indoorVegOnBlend = TYL_IndoorVegOnBlend
+
+function M.TYL_RequiresLiveObjectDecay(obj, cfg)
+    if cfg.fencePercentage > 0 and TYL_IsBreakableFence(obj) then return true end
+    local window = TYL_InstanceOf(obj, "IsoWindow")
+    local door = TYL_InstanceOf(obj, "IsoDoor")
+    if not (door or window) or obj:isDestroyed() then return false end
+    return (window and cfg.ruinedWindowPercentage > 0)
+        or (door and cfg.ruinedDoorPercentage > 0)
+        or (cfg.optimization.barricades and cfg.barricadePercentage > 0)
+end
 
 M.TYL_FindNearestOpening = TYL_FindNearestOpening
 M.TYL_ProcessBarricade = TYL_ProcessBarricade

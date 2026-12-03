@@ -18,6 +18,8 @@ local IDLE_DELAY_MS = 1000
 local MAINTENANCE_DELAY_MS = 100
 local PRUNE_INTERVAL_MS = 30000
 local TRACE_INTERVAL_MS = 10000
+local LOAD_DECAY_BUDGET_MS = 100
+local CHUNK_WIDTH = 8
 local CANDIDATE_PROBES = 16
 local EXHAUSTED_RECHECK_MS = 5000
 local PATCH_CAP = 2
@@ -53,6 +55,7 @@ local nextPruneAt
 local clockStart
 local trace
 local nextTraceMs
+local loadDecayRemaining = LOAD_DECAY_BUDGET_MS
 
 local function inRange(box, x, y, z, cfg)
     local radius = math.floor(cfg.optimization.radius)
@@ -93,8 +96,8 @@ local function newTrace()
     return {counts = {}, stages = {}, maxStageMs = -1, maxMaintenanceMs = 0}
 end
 
-local function countTrace(key)
-    if trace then trace.counts[key] = (trace.counts[key] or 0) + 1 end
+local function countTrace(key, amount)
+    if trace then trace.counts[key] = (trace.counts[key] or 0) + (amount or 1) end
 end
 
 local function flushTrace(now)
@@ -177,8 +180,9 @@ local function advanceNearby(box, focus, ring)
 end
 
 local function seedSearch(box, radius, minZ, maxZ, now)
+    local chunkX, chunkY = math.floor(box.px / CHUNK_WIDTH), math.floor(box.py / CHUNK_WIDTH)
     local search = box.decaySearch
-    if search and search.x == box.px and search.y == box.py and search.z == box.playerZ
+    if search and search.x == chunkX and search.y == chunkY and search.z == box.playerZ
         and search.radius == radius and search.minZ == minZ and search.maxZ == maxZ then
         if not search.retryAt then return search end
         if now < search.retryAt then return end
@@ -192,35 +196,35 @@ local function seedSearch(box, radius, minZ, maxZ, now)
         if above >= minZ and above <= maxZ then floors[#floors + 1] = above end
     end
     search = {
-        x = box.px, y = box.py, z = box.playerZ, radius = radius, minZ = minZ, maxZ = maxZ,
-        floors = floors, floor = 1, ring = 0, offset = 0,
+        x = chunkX, y = chunkY, z = box.playerZ, radius = radius, minZ = minZ, maxZ = maxZ,
+        chunkRadius = math.ceil(radius / CHUNK_WIDTH),
+        playerTile = (box.py % CHUNK_WIDTH) * CHUNK_WIDTH + box.px % CHUNK_WIDTH,
+        floors = floors, floor = 1, tile = 0, ring = 0, offset = 0,
         rotation = math.floor(U.TYL_Hash2D(box.px, box.py, 619 + box.playerZ) * radius * 8),
     }
     box.decaySearch = search
     return search
 end
 
-local function searchPosition(search)
+local function searchChunk(search)
     local ring = search.ring
-    if ring == 0 then return search.x, search.y, search.floors[search.floor] end
+    if ring == 0 then return search.x * CHUNK_WIDTH, search.y * CHUNK_WIDTH end
     local sideLength = 2 * ring
     local offset = (search.offset + search.rotation) % (8 * ring)
     local edge = SEARCH_EDGES[math.floor(offset / sideLength) + 1]
     local step = offset % sideLength
-    return search.x + edge[1] * ring + edge[3] * step, search.y + edge[2] * ring + edge[4] * step,
-        search.floors[search.floor]
+    return (search.x + edge[1] * ring + edge[3] * step) * CHUNK_WIDTH,
+        (search.y + edge[2] * ring + edge[4] * step) * CHUNK_WIDTH
 end
 
-local function advanceSearch(search, now)
+local function advanceSearchChunk(search, now)
+    search.floor, search.tile = 1, 0
     search.offset = search.offset + 1
     if search.offset >= math.max(1, 8 * search.ring) then
         search.ring, search.offset = search.ring + 1, 0
-        if search.ring > search.radius then
-            search.floor, search.ring = search.floor + 1, 0
-            if search.floor > #search.floors then
-                search.retryAt = now + EXHAUSTED_RECHECK_MS
-                countTrace("scheduleSleep.area_exhausted")
-            end
+        if search.ring > search.chunkRadius then
+            search.retryAt = now + EXHAUSTED_RECHECK_MS
+            countTrace("scheduleSleep.area_exhausted")
         end
     end
 end
@@ -300,6 +304,86 @@ local function decayStep(patch, box, cfg, overBudget)
         return finishJob("jobExit.stage_failed")
     end
     return true
+end
+
+local function decayLoadingChunk(chunk, cfg, overBudget)
+    local minZ = math.max(chunk:getMinLevel(), Data.TYL_DATA.MIN_Z)
+    local maxZ = math.min(chunk:getMaxLevel(), Data.TYL_DATA.MAX_Z)
+    local radius = math.floor(cfg.optimization.radius)
+    local originX, originY
+    C.decaySquareAt = function(x, y, z)
+        local localX, localY = x - originX, y - originY
+        if localX >= 0 and localX < CHUNK_WIDTH and localY >= 0 and localY < CHUNK_WIDTH then
+            return chunk:getGridSquare(localX, localY, z)
+        end
+    end
+    C.decayCanEdit = function(x, y, z)
+        return C.decaySquareAt(x, y, z) ~= nil
+            and (not cfg.decayRequireHidden or outsidePlayerView(x, y, z, radius))
+    end
+
+    for z = minZ, maxZ do
+        for localY = 0, CHUNK_WIDTH - 1 do
+            for localX = 0, CHUNK_WIDTH - 1 do
+                if overBudget() then return end
+                local square = chunk:getGridSquare(localX, localY, z)
+                if square and square:getFloor() then
+                    local x, y = square:getX(), square:getY()
+                    originX, originY = x - localX, y - localY
+                    if C.decayCanEdit(x, y, z)
+                        and (Progress.read(square) ~= Progress.COMPLETE or Rules.TYL_HasCompletedWork(square, cfg))
+                    then
+                        local state = {x = x, y = y, z = z, edited = {}}
+                        C.decayWork = state
+                        while not overBudget() do
+                            local finished = Rules.TYL_DecayStep(square, cfg, state, overBudget)
+                            if finished then break end
+                        end
+                        C.decayWork = nil
+                        U.TYL_ClearTickCaches()
+                        if state.markedComplete then countTrace("loadTilesComplete") end
+                        if state.snapshotDeferred then countTrace("loadTilesDeferred") end
+                    end
+                end
+            end
+        end
+    end
+end
+
+-- GameServer runs map preupdate before OnTickEvenPaused. Reset here for the next
+-- frame so every cell integrated in the current preupdate shares the same allowance.
+function M.TYL_ResetLoadDecayBudget()
+    loadDecayRemaining = LOAD_DECAY_BUDGET_MS
+end
+
+function M.TYL_DecayOnChunkLoad(chunk)
+    if loadDecayRemaining <= 0 then
+        countTrace("loadChunksSkippedBudget")
+        return
+    end
+    if not C.gmdReady or C.decayWork or C.decayCanEdit or NativeSync.isSnapshot() then return end
+    local started = U.TYL_NowMs()
+    local deadline = started + loadDecayRemaining
+    local function overBudget()
+        return U.TYL_NowMs() >= deadline
+    end
+    local ok, err = pcall(function()
+        local cfg = Data.TYL_GetConfig()
+        if not cfg or cfg._sbxPending or cfg.optimization.radius < 1 then return end
+        C.cell = C.apiCell()
+        if not C.cell then return end
+        if cfg.decayRequireHidden then MP.TYL_UpdatePlayerBoxes() end
+        U.TYL_ClearTickCaches()
+        NativeSync.withSnapshot(function() decayLoadingChunk(chunk, cfg, overBudget) end)
+    end)
+    C.decayWork, C.decayCanEdit, C.decaySquareAt = nil, nil, nil
+    U.TYL_ClearTickCaches()
+    local elapsed = math.max(0, U.TYL_NowMs() - started)
+    loadDecayRemaining = loadDecayRemaining - elapsed
+    countTrace("loadChunksVisited")
+    countTrace("loadDecayMs", elapsed)
+    if loadDecayRemaining <= 0 then countTrace("loadBudgetHits") end
+    if not ok then print("TYL: chunk-load decay failed: " .. tostring(err)) end
 end
 
 local function targetReserved(x, y, z)
@@ -397,15 +481,14 @@ local function servicePatches()
     end
 end
 
-local function queueCandidate(cfg, box, x, y, z, nearby, radius, now)
+local function queueCandidate(cfg, box, x, y, z, nearby, radius, now, square)
     local failed = box.failedDecaySeed
     if failed and x == failed.x and y == failed.y and z == failed.z and now < failed.retryAt then
         countTrace("probeSkip.failed_seed")
         return false
     end
-    local square = C.cell:getGridSquare(x, y, z)
     if not square then
-        countTrace("probeSkip.square_unloaded")
+        countTrace("probeSkip.missing_square")
         return false
     end
     if not square:getFloor() then
@@ -436,11 +519,7 @@ local function queueCandidate(cfg, box, x, y, z, nearby, radius, now)
         local nx, ny = x + offset[1], y + offset[2]
         if inRange(box, nx, ny, z, cfg) then
             local neighbor = C.cell:getGridSquare(nx, ny, z)
-            if not neighbor then
-                countTrace("probeSkip.patch_unloaded")
-                return false
-            end
-            if neighbor:getFloor() and (Progress.read(neighbor) ~= Progress.COMPLETE
+            if neighbor and neighbor:getFloor() and (Progress.read(neighbor) ~= Progress.COMPLETE
                 or Rules.TYL_HasCompletedWork(neighbor, cfg)) then
                 targets[#targets + 1] = {x = nx, y = ny, z = z}
             end
@@ -494,6 +573,17 @@ local function scheduleDecay(cfg, now)
         return
     end
 
+    local focus = box.decayFocus
+    if focus and (math.abs(focus.x - box.px) > radius + NEARBY_RADIUS
+        or math.abs(focus.y - box.py) > radius + NEARBY_RADIUS
+        or focus.z < minZ or focus.z > maxZ
+        or not C.cell:getChunkForGridSquare(
+            focus.x - focus.x % CHUNK_WIDTH, focus.y - focus.y % CHUNK_WIDTH, focus.z))
+    then
+        box.decayFocus = nil
+    end
+
+    local loadedX, loadedY, chunk, chunkMinZ, chunkMaxZ
     for _ = 1, CANDIDATE_PROBES do
         if BPLib.Jobs.checkpoint() then
             countTrace("scheduleYield.seed_budget")
@@ -506,7 +596,7 @@ local function scheduleDecay(cfg, now)
             local x, y, z = focus.x + offset[1], focus.y + offset[2], focus.z
             local result
             if z >= minZ and z <= maxZ and inRange(box, x, y, z, cfg) then
-                result = queueCandidate(cfg, box, x, y, z, true, radius, now)
+                result = queueCandidate(cfg, box, x, y, z, true, radius, now, C.cell:getGridSquare(x, y, z))
             else
                 countTrace("probeSkip.local_out_of_range")
             end
@@ -516,11 +606,44 @@ local function scheduleDecay(cfg, now)
         else
             local search = seedSearch(box, radius, minZ, maxZ, now)
             if not search then return end
-            local x, y, z = searchPosition(search)
-            local result = queueCandidate(cfg, box, x, y, z, false, radius, now)
-            if result == "rejected" then return end
-            advanceSearch(search, now)
-            if result or search.retryAt then return end
+            local chunkX, chunkY = searchChunk(search)
+            if chunkX ~= loadedX or chunkY ~= loadedY then
+                loadedX, loadedY = chunkX, chunkY
+                chunk = C.cell:getChunkForGridSquare(chunkX, chunkY, box.playerZ)
+                if chunk then chunkMinZ, chunkMaxZ = chunk:getMinLevel(), chunk:getMaxLevel() end
+            end
+            if not chunk then
+                countTrace("probeSkip.chunk_unloaded")
+                advanceSearchChunk(search, now)
+            else
+                local z = search.floors[search.floor]
+                while z and (z < chunkMinZ or z > chunkMaxZ) do
+                    search.floor = search.floor + 1
+                    search.tile = 0
+                    z = search.floors[search.floor]
+                end
+                if not z then
+                    advanceSearchChunk(search, now)
+                else
+                    local tile = search.tile
+                    if search.ring == 0 then tile = (tile + search.playerTile) % (CHUNK_WIDTH * CHUNK_WIDTH) end
+                    local localX = tile % CHUNK_WIDTH
+                    local localY = math.floor(tile / CHUNK_WIDTH)
+                    local x, y = chunkX + localX, chunkY + localY
+                    local result
+                    if inRange(box, x, y, z, cfg) then
+                        result = queueCandidate(cfg, box, x, y, z, false, radius, now,
+                            chunk:getGridSquare(localX, localY, z))
+                    end
+                    if result == "rejected" then return end
+                    search.tile = search.tile + 1
+                    if search.tile == CHUNK_WIDTH * CHUNK_WIDTH then
+                        search.floor, search.tile = search.floor + 1, 0
+                    end
+                    if result then return end
+                end
+            end
+            if search.retryAt then return end
         end
     end
     countTrace(box.decayFocus and "scheduleYield.near_edit_scan" or "scheduleYield.seed_scan")

@@ -311,7 +311,12 @@ local function TYL_RecordEdit(x, y, z)
     end
     if z ~= 0 then
         local cell = TYL_C.cell or TYL_C.apiCell()
-        local square = cell and cell:getGridSquare(x, y, z)
+        local square
+        if TYL_C.decaySquareAt then
+            square = TYL_C.decaySquareAt(x, y, z)
+        elseif cell then
+            square = cell:getGridSquare(x, y, z)
+        end
         if square then Progress.preserve(square) end
     end
 end
@@ -330,6 +335,7 @@ local function TYL_DirtyTile(square)
 end
 
 local function TYL_SquareAt(x, y, z)
+    if TYL_C.decaySquareAt then return TYL_C.decaySquareAt(x, y, z) end
     local key = (x * 16384 + y) * 64 + (z + 32)
     local cache = TYL_C.sqCache
     local hit = cache[key]
@@ -788,14 +794,14 @@ local function TYL_PlaceObject(square, spriteName, px, py, pz)
     TYL_C.vegGateChecked = nil
     if not added then return nil end
 
-    if not (TYL_C.holdObj and TYL_C.holdObj[obj]) then
+    if not NativeSync.isSnapshot() and not (TYL_C.holdObj and TYL_C.holdObj[obj]) then
         obj:transmitCompleteItemToClients()
     end
     return obj
 end
 
 local function TYL_Tx(obj)
-    if obj and obj:getObjectIndex() >= 0 and not (TYL_C.holdObj and TYL_C.holdObj[obj]) then
+    if not NativeSync.isSnapshot() and obj and obj:getObjectIndex() >= 0 and not (TYL_C.holdObj and TYL_C.holdObj[obj]) then
         obj:transmitCompleteItemToClients()
     end
 end
@@ -837,7 +843,7 @@ local function HoldPut(square, obj, kind, x, y, z, at)
         pcall(odTouch, square, obj)
     end
     TYL_MarkEditedAt(x, y, z)
-    obj:transmitCompleteItemToClients()
+    if not NativeSync.isSnapshot() then obj:transmitCompleteItemToClients() end
 end
 
 local function TYL_HoldRestore(square, x, y, z)
@@ -1238,6 +1244,7 @@ local function TYL_SafeRemoveObject(square, obj, px, py, pz)
 
     local affected = {}
     if obj:getSpriteGrid() then
+        if NativeSync.isSnapshot() then return false end
         local parts = obj:getSpriteGridObjectsExcludingSelf(ArrayList.new())
         for i = 0, parts:size() - 1 do
             local part = parts:get(i)
@@ -1254,7 +1261,12 @@ local function TYL_SafeRemoveObject(square, obj, px, py, pz)
     NativeSync.flushSquare(square)
     for i = 1, #affected do NativeSync.flushSquare(affected[i][2]) end
     perfEngIn()
-    local ok = pcall(square.transmitRemoveItemFromSquare, square, obj)
+    local ok
+    if NativeSync.isSnapshot() then
+        ok = pcall(square.RemoveTileObject, square, obj, false)
+    else
+        ok = pcall(square.transmitRemoveItemFromSquare, square, obj)
+    end
     perfEngOut()
     local removed = not square:getObjects():contains(obj)
     if removed then TYL_MarkEditedAt(x, y, z) end
