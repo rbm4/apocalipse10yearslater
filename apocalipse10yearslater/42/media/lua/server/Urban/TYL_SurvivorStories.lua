@@ -1,3 +1,4 @@
+local C = require("Core/TYL_Cache")
 local Bar = require("Urban/TYL_Barricades")
 local Interior = require("Urban/TYL_Interior")
 local U = require("Core/TYL_Utils")
@@ -75,12 +76,13 @@ function M.getOrRoll(buildingID)
     local record = records[buildingID]
     if record then return record, byId[record.id], false end
 
-    local roll = ZombRand(totalWeight)
+    local selection = ZombRand(totalWeight)
+    local roll = selection
     for _, story in ipairs(stories) do
         if roll < story.weight then
             record = {id = story.id, spawned = {}, spawnSquares = {}, lootAdded = {}}
             records[buildingID] = record
-            return record, story, true
+            return record, story, true, selection, totalWeight
         end
         roll = roll - story.weight
     end
@@ -162,7 +164,10 @@ local function reinforceOpening(square, objects, cfg, state, story)
         local obj = objects:get(i)
         if U.TYL_InstanceOf(obj, "IsoWindow") or U.TYL_InstanceOf(obj, "IsoDoor") then
             local opposite = obj:getOppositeSquare()
-            if opposite and opposite:getBuildingDef() ~= state.building then
+            if not opposite then return "square_unloaded" end
+            if opposite:getBuildingDef() ~= state.building then
+                if opposite:getBuildingDef() or (isServer() and SafeHouse.getSafeHouse(opposite)) then return end
+                if not C.decayCanEdit(opposite:getX(), opposite:getY(), opposite:getZ()) then return "near_player" end
                 local roll = U.TYL_Hash2D(state.x, state.y, 6511 + state.z * 31) * 100
                 if roll < (story.boards or 0) then
                     if cfg.barricadePercentage > 0 then Interior.TYL_ProcessBarricade(square, obj, cfg, true) end
@@ -176,12 +181,20 @@ local function reinforceOpening(square, objects, cfg, state, story)
     end
 end
 
+local function squareKey(state)
+    return state.x .. ":" .. state.y .. ":" .. state.z
+end
+
+function M.squareComplete(record, state)
+    return record.completedSquares and record.completedSquares[squareKey(state)]
+end
+
 function M.step(square, cfg, state, overBudget)
     if overBudget() then return false end
     local story = state.encounter.story
     local record = state.encounter.record
     if not state.storyStage then
-        placeOccupant(square, state, state.x .. ":" .. state.y .. ":" .. state.z)
+        placeOccupant(square, state, squareKey(state))
         state.storyStage = "loot"
     end
     if overBudget() then return false end
@@ -191,7 +204,12 @@ function M.step(square, cfg, state, overBudget)
         state.storyStage = "opening"
     end
     if overBudget() then return false end
-    if story.boards or story.junk then reinforceOpening(square, objects, cfg, state, story) end
+    if story.boards or story.junk then
+        local retry = reinforceOpening(square, objects, cfg, state, story)
+        if retry or state.unloaded then return retry or "square_unloaded" end
+    end
+    record.completedSquares = record.completedSquares or {}
+    record.completedSquares[squareKey(state)] = true
     return true
 end
 

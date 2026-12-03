@@ -1,0 +1,15 @@
+local M = {MODULE = "TYLTreeGen", COMMAND = "TYL_forceDecay"}
+local MAX_DISTANCE = 12
+
+function M.isAdmin(player)
+    return player ~= nil and player:isAccessLevel("admin")
+end
+
+function M.canTarget(player, x, y, z)
+    return type(x) == "number" and x % 1 == 0 and type(y) == "number" and y % 1 == 0
+        and type(z) == "number" and z == math.floor(player:getZ())
+        and math.abs(x - math.floor(player:getX())) <= MAX_DISTANCE
+        and math.abs(y - math.floor(player:getY())) <= MAX_DISTANCE
+end
+
+return M

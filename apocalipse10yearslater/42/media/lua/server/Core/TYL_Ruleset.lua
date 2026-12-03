@@ -16,6 +16,7 @@ local Vines = require("Vegetation/TYL_Vines")
 local Roads = require("Urban/TYL_Roads")
 local RoadWear = require("Urban/TYL_RoadWear")
 local Grime = require("Urban/TYL_FloorGrime")
+local Graffiti = require("Urban/TYL_Graffiti")
 local Interior = require("Urban/TYL_Interior")
 local Bar = require("Urban/TYL_Barricades")
 local Animals = require("Vegetation/TYL_Animals")
@@ -683,6 +684,12 @@ TYL_C.holdable = function(nm)
     return Rec.FeatureOf(nm) ~= nil or TYL_StartsWith(nm, "trash_01_")
 end
 
+local function TYL_RemoveRejectedAnimal(animal)
+    -- Construction can register a moving object before it has an animal definition.
+    pcall(function() animal:removeFromWorld() end)
+    pcall(function() animal:removeFromSquare() end)
+end
+
 local function TYL_SpawnAnimalNow(x, y, z, animalType, breed, entry, validDefs)
     local okAnimal, animal =
         pcall(addAnimal, (TYL_C.cell or TYL_C.apiCell()), x, y, z, animalType, breed, false)
@@ -711,7 +718,7 @@ local function TYL_SpawnAnimalNow(x, y, z, animalType, breed, entry, validDefs)
                 TYL_C.animalBadWarned = true
                 info("TYL: animal type '" .. tostring(animalType) .. "' has no animal definition - skipped")
             end
-            pcall(function() animal:removeFromSquare() end)
+            TYL_RemoveRejectedAnimal(animal)
             TYL_C.stats.animalsRejected = (TYL_C.stats.animalsRejected or 0) + 1
             animal = nil
         end
@@ -736,8 +743,7 @@ local function TYL_SpawnAnimalNow(x, y, z, animalType, breed, entry, validDefs)
                 broken = not (okDt and dt ~= nil and TYL_ToString(dt) ~= "null")
             end
             if broken then
-                pcall(function() animal:removeFromWorld() end)
-                pcall(function() animal:removeFromSquare() end)
+                TYL_RemoveRejectedAnimal(animal)
                 TYL_C.stats.animalsRejected = (TYL_C.stats.animalsRejected or 0) + 1
                 okAdd = false
             end
@@ -750,7 +756,7 @@ local function TYL_SpawnAnimalNow(x, y, z, animalType, breed, entry, validDefs)
                 info("TYL: first live animal spawned at " .. x .. "," .. y .. "," .. z .. " (" .. tostring(animalType) .. ")")
             end
         elseif animal and not addedToWorld then
-            pcall(function() animal:removeFromSquare() end)
+            TYL_RemoveRejectedAnimal(animal)
         end
     end
 end
@@ -771,7 +777,8 @@ local function TYL_ProcessSquareNature(square, cfg, px, py, pz, part)
     if part == "animal" then
         if not TYL_ZInLimit(z, TYL_DATA.GROUND_MAX_Z) then return end
         local pending = square:hasModData() and square:getModData()[ANIMAL_PENDING]
-        if cfg.optimization.animals and (pending or cfg.animalsPercentage >= TYL_Random(random_instance, 1, 500)) then
+        if not square:isWaterSquare() and cfg.optimization.animals
+            and (pending or cfg.animalsPercentage >= TYL_Random(random_instance, 1, 500)) then
             if (pending or TYL_Random(random_instance, 1, 20) == 1) and square:isOutside() then
                 if NativeSync.isSnapshot() then
                     square:getModData()[ANIMAL_PENDING] = true
@@ -1170,21 +1177,38 @@ local function TYL_FinishDecay(square, state)
 end
 
 function M.TYL_HasCompletedWork(square, cfg)
-    return RoadWear.needsWork(square, cfg)
+    return RoadWear.needsWork(square, cfg) or Graffiti.needsWork(square, cfg)
+end
+
+local function writeDecayStage(square, state, step)
+    if state.replayDecay then state.replayStep = step else Progress.writeStage(square, step) end
 end
 
 function M.TYL_DecayStep(square, cfg, state, overBudget)
     if isClient() then return true end
     local x, y, z = state.x, state.y, state.z
-    local stamp = Progress.read(square)
+    local stamp
+    if not state.replayDecay then stamp = Progress.read(square) end
     local tracing = TYL_C.decayStageEdits
     if stamp == Progress.COMPLETE and not state.roadWear and not M.TYL_HasCompletedWork(square, cfg) then
         if tracing then state.alreadyComplete = true end
         return true
     end
 
-    -- "~" resumes at the baseline. "!" and "K" can run road wear without replaying earlier stages.
-    if stamp == Progress.COMPLETE or Progress.lastStage(stamp) == #decayStages then
+    -- "~" resumes at the baseline. "!" and "K" can run graffiti and road wear independently.
+    local lastStage = state.replayStep or Progress.lastStage(stamp)
+    if stamp == Progress.COMPLETE or lastStage == #decayStages then
+        if not state.graffitiChecked and Graffiti.needsWork(square, cfg) then
+            if overBudget() then return false end
+            Graffiti.apply(square, cfg, x, y, z)
+            state.graffitiChecked = true
+            if tracing then state.stageName, state.stageResult = "graffiti", "checked" end
+            if not state.roadWear and not RoadWear.needsWork(square, cfg) then
+                if stamp ~= Progress.COMPLETE then return TYL_FinishDecay(square, state) end
+                return true
+            end
+            return false
+        end
         local result = RoadWear.step(square, cfg, state, overBudget)
         if result == "unloaded" or state.unloaded then
             state.unloaded = true
@@ -1204,15 +1228,19 @@ function M.TYL_DecayStep(square, cfg, state, overBudget)
         return true
     end
 
-    local step = stamp == Progress.LEGACY_COMPLETE and #decayStages or Progress.lastStage(stamp) + 1
+    local step = stamp == Progress.LEGACY_COMPLETE and #decayStages or lastStage + 1
     if step > #decayStages then step = 1 end
     if decayStages[step] == false then step = step + 1 end
     local stage = decayStages[step]
-    local disabled = (stage[1] == "barricades" and (not cfg.optimization.barricades or cfg.viewpointCompatibility))
+    local skipAnimals = stage[1] == "animals" and state.skipAnimalSpawns
+    local disabled = skipAnimals
+        or (stage[1] == "barricades" and (not cfg.optimization.barricades or cfg.viewpointCompatibility))
         or (stage[1] == "overgrowth" and (not cfg.optimization.overgrowth or cfg.viewpointCompatibility))
     local succeeded, outcome = true, nil
     if not disabled then
         succeeded, outcome = TYL_RunStage(stage[1], stage[2], square, cfg, x, y, z, stage[3])
+    elseif skipAnimals and not state.replayDecay and square:hasModData() then
+        square:getModData()[ANIMAL_PENDING] = nil
     end
     if succeeded and outcome == "deferred" then
         state.snapshotDeferred = true
@@ -1228,13 +1256,13 @@ function M.TYL_DecayStep(square, cfg, state, overBudget)
 
     if step == #decayStages then
         if not succeeded then return true end
-        if not RoadWear.needsWork(square, cfg) then return TYL_FinishDecay(square, state) end
-        Progress.writeStage(square, step)
+        if not M.TYL_HasCompletedWork(square, cfg) then return TYL_FinishDecay(square, state) end
+        writeDecayStage(square, state, step)
         return false
     end
 
     -- A failed stage may already have applied edits. Resume at the next stage.
-    Progress.writeStage(square, step)
+    writeDecayStage(square, state, step)
     return not succeeded
 end
 

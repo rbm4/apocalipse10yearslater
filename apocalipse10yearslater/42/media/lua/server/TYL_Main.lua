@@ -1,4 +1,5 @@
 local Sched = require("Core/TYL_Scheduler")
+local Admin = require("TYL_AdminDecay")
 local Data = require("Core/TYL_Data")
 local MP = require("Core/TYL_Multiplayer")
 local Opt = require("Core/TYL_Optimization")
@@ -19,9 +20,14 @@ local function decayOnChunkLoad(chunk)
 end
 
 local function updateDecayRegistration()
-    if not RegionDecay or not Events.OnTickEvenPaused then return end
     local sandbox = getSandboxOptions()
-    local autoLoad = sandbox and Opt.TYL_GetSandboxValue(sandbox, "TYL.autoLoadRegionsWhenEmpty", false) == true
+    if not sandbox then return end
+    local chunkLoadMs = tonumber(Opt.TYL_GetSandboxValue(sandbox, "TYL.chunkLoadBudgetMs", 100)) or 100
+    local tickMs = tonumber(Opt.TYL_GetSandboxValue(sandbox, "TYL.tickBudgetMs", 20)) or 20
+    Sched.TYL_SetBudgets(math.max(0, math.min(250, chunkLoadMs)), math.max(1, math.min(100, tickMs)))
+
+    if not RegionDecay or not Events.OnTickEvenPaused then return end
+    local autoLoad = Opt.TYL_GetSandboxValue(sandbox, "TYL.autoLoadRegionsWhenEmpty", false) == true
     if autoLoad == true and not regionDecayRegistered then
         Events.OnTickEvenPaused.Add(RegionDecay.TYL_TickRegionDecay)
         regionDecayRegistered = true
@@ -31,7 +37,7 @@ local function updateDecayRegistration()
         regionDecayRegistered = false
     end
 
-    if not sandbox or not Events.LoadChunk then return end
+    if not Events.LoadChunk then return end
     local enabled = Opt.TYL_GetSandboxValue(sandbox, "TYL.decayOnChunkLoad", true)
     if enabled == chunkLoadRegistered then return end
 
@@ -56,9 +62,18 @@ if Events.OnServerStarted then
     Events.OnServerStarted.Add(TYL_WakeDecay)
     Events.OnServerStarted.Add(updateDecayRegistration)
 end
-if Events.OnGameStart then Events.OnGameStart.Add(TYL_WakeDecay) end
+if Events.OnGameStart then
+    Events.OnGameStart.Add(TYL_WakeDecay)
+    Events.OnGameStart.Add(updateDecayRegistration)
+end
 if Events.OnClientCommand then
-    Events.OnClientCommand.Add(TYL_OnClientCommand)
+    Events.OnClientCommand.Add(function(module, command, player, args)
+        if module == Admin.MODULE and command == Admin.COMMAND then
+            Sched.TYL_QueueAdminDecay(player, args)
+        else
+            TYL_OnClientCommand(module, command, player, args)
+        end
+    end)
 end
 
 if Events.OnSandboxOptionsChanged then

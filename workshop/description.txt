@@ -1,19 +1,40 @@
-[h1]ApocalipseBR 10 Years Later[/h1]
+[h1]ApocalipseBR UN UNOFICIAL 10 Years Later[/h1]
 
-A Project Zomboid Build 42 fork focused on gradual, server-authoritative world decay. Vegetation and wear build up over time around online players, with eligibility and line of sight checked before each job stage.
+[h2]THIS MOD WILL PERMANENTLY CHANGE YOUR SAVE AND DOES NOT COVER RESTORATIONS, PLEASE USE WITH CARE[/h2]
 
-[h2]One entry point for automatic decay[/h2]
-BPLib callbacks rotate through online players and seed 3-by-3 decay patches, preferring seeds within four squares of the player's last completed patch edit. A callback runs checkpoints until the patch finishes or the shared time budget expires. An unfinished patch resumes at the back of the queue so other patches and maintenance can advance. The server can run two patches at once, one per player. An unload aborts the remaining patch and triggers a fresh seed. Require Decay Outside Player View enables visibility checks and defaults to Off.
+A UN UNOFICIAL version of the 10 Years later mod, this is a fork focused on gradual, server-authoritative world decay. Vegetation and wear build up over time around online players, with eligibility and line of sight checked before each job stage.
 
-[h2]What changed[/h2]
+The Unoficial 10 years later for B42 doesn't work for multiplayer and still suffers from the same performance issues as the original did, this version verifiably doesn't stutter, doesn't cause server stalls, but that  doesn't come for free, it works way slower than the original.
+
+[h2]Main changes: Two entry point for automatic decay[/h2]
 [list]
-[*]Removed legacy chunk and square load hooks, broad chunk queues, and client-side overlay reconstruction and retries. Player commands and context actions remain available.
-[*]A one-byte tag on the square records progress and lets an interrupted job resume. The server tracks edited coordinates in memory while a job runs. Global ModData is reserved for the rare squares the engine omits from a chunk save.
-[*]Soft grime forms sparse patches on pavement and interior floors as new squares decay.
-[*]Road wear forms connected patches near shoulders and natural ground. A road job checks and updates neighbors across tick checkpoints, including previously completed squares. Each target keeps its decay progress and unrelated floor attachments.
+[*]Scan players by using callback pattern: OnTick until finding a player online, a then job is queued to the BPLib, it runs until it reaches it's time budget, then it yields by queing a new callback, it continues this through many ticks until it completes and requeue a Seed lookup again.
+[*]OnChunkLoad does decay work every single chunk load for a cell, up to 100ms, shared to all chunks on that tick.
+[/list]
+[h2]What changed in the architecture[/h2]
+
+Limits the onTick work to 20ms, and onChunkLoad work to 100ms.
+
+[list]
+[*]Refactored the mod from the ground-up, removed 100% of the code that used to cause performance issues
+[*]The mod now scans for "seed" squares near players, on the server-side only, and mutates the area while syncing to the clients with engine-native method calls along the way. No custom command involved.
+[*]Refactored the mod's Scheduler to use "ApocalipseBR Best Practices library" which enables the progress from a job to be interrupted and resumed based on a time budget. Never again causing server and client side stalls or FPS issues.
+[*]Subscribe to "onChunkLoad" event hook and works until it reaches 100ms of decaying work done, at 100ms the decaying job yields, and the chunk loads. Each new Cell allows 100ms time budget for decaying work to happen. Decaying during ChunkLoad doesn't trigger sync, as the chunk is being loaded to be served to the players. Each cell contains 8x8 Chunks
+[*]During normal server runtime, through a series of callback patterns (not with constant onTick subscription), the mod select a "seed" square near a player and starts decaying its surroundings
+[*]It uses a smart algorithm that only looks for square seeds in Z=0. When it enconters a building, it queues a separate building work for that building.
+[*]OnTick work done inside the "best practices library" is limited to 20ms, when the decaying work reaches 20ms spent on a job inside a server tick, it yields at the next checkpoint and frees the server simulation to finish the next tick.
+[*]Buildings have separate jobs, specifically because we are avoiding scanning all the Z levels that are not in buildings to avoid having 1 square in a cell be Z=16 and have the algorithm scan all levels 1-16 for all the 8x8 chunks in the 64x64 amount of squares
+[*]Does not subscribe to any event in the client-side, does not repair old versions of the mod, doesn't do client-side work, the entire client-side work is based on receiving the sync and render of the added assets
+[/list]
+
+[h2]New Features[/h2]
+[list]
+[*]New decay modules: Vehicle, Containers, IsoObject
+[*]Custom Building decay and/or survivor spawn module
+[*]Better Clustering of road cracks and grime decay
+[*]Mutations are entirely server-authoritative, no client-side custom sync or custom mutations
+[*]Native engine Sync
 [/list]
 
 [h2]Credits[/h2]
-[url=https://steamcommunity.com/workshop/filedetails/?id=2820757649]Dane created the original 10 Years Later[/url]. The [url=https://steamcommunity.com/workshop/filedetails/?id=3781486512]Build 42 adaptation[/url] lists Dane, ejmilo, and 𝔞𝔤𝔞𝔩𝔢𝔞 as creators. Thanks to the contributors behind Simon MDs Tiles and the Community Tile Pack.
-
-Mod ID apocalipse10yearslater
+[url=https://steamcommunity.com/workshop/filedetails/?id=2820757649]Dane created the original 10 Years Later[/url]. The [url=https://steamcommunity.com/workshop/filedetails/?id=3781486512]The Build 42 adaptation[/url] i thank to ejmilo, and 𝔞𝔤𝔞𝔩𝔢𝔞 as that work inspired me to do this version. Thanks to the contributors behind Simon MDs Tiles and the Community Tile Pack.

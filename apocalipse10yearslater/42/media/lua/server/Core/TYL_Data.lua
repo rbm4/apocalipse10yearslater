@@ -909,7 +909,16 @@ local function legacyOptions(sandbox, optimization)
         wallPercentage = TYL_GetSandboxValue(sandbox, "TYL.wallPercentage", 3),
 
         barricadePercentage = TYL_GetSandboxValue(sandbox, "TYL.barricadePercentage", 60),
+        graffitiPercentage = TYL_GetSandboxValue(sandbox, "TYL.graffitiPercentage", 3),
         survivorBuildingPercentage = TYL_GetSandboxValue(sandbox, "TYL.survivorBuildingPercentage", 5),
+        survivorBuildingInterval = TYL_GetSandboxValue(sandbox, "TYL.survivorBuildingInterval", 0),
+        aging = {
+            vehicles = TYL_GetSandboxValue(sandbox, "TYL.vehicleAgingMultiplier", 1),
+            containers = TYL_GetSandboxValue(sandbox, "TYL.containerAgingMultiplier", 1),
+            ground = TYL_GetSandboxValue(sandbox, "TYL.groundItemAgingMultiplier", 1),
+            generators = TYL_GetSandboxValue(sandbox, "TYL.generatorAgingMultiplier", 1),
+            canChance = TYL_GetSandboxValue(sandbox, "TYL.canDentingChance", 2),
+        },
         barricadedHousePercentage = TYL_GetSandboxValue(sandbox, "TYL.barricadedHousePercentage", 20),
         barricadeOpeningPercentage = TYL_GetSandboxValue(sandbox, "TYL.barricadeOpeningPercentage", 100),
 
@@ -1371,7 +1380,7 @@ local function TYL_GetConfig()
     cfg.optimization.radius = clamp(cfg.optimization.radius, 0, 50, 0)
     local requireDistance = TYL_GetSandboxValue(sandbox, "TYL.decayRequireHidden", false)
     cfg.decayRequireDistance = requireDistance == true or requireDistance == "true" or requireDistance == 2
-    local plRaw = TYL_GetSandboxValue(sandbox, "TYL.perfLog", false)
+    local plRaw = TYL_GetSandboxValue(sandbox, "TYL.perfLog", true)
     cfg.perfLog = plRaw == true or plRaw == "true" or plRaw == 2
     cfg.bushesIndoor = cfg.bushesIndoor == true
         or cfg.bushesIndoor == 1
@@ -1407,7 +1416,13 @@ local function TYL_GetConfig()
     cfg.noiseSizePercentage = clamp(cfg.noiseSizePercentage, 1, 100, 20)
     cfg.noiseStyle = clamp(cfg.noiseStyle, 1, 4, 2)
     cfg.barricadedHousePercentage = clamp(cfg.barricadedHousePercentage, 0, 100, 25)
+    cfg.graffitiPercentage = clamp(cfg.graffitiPercentage, 0, 100, 3)
     cfg.survivorBuildingPercentage = clamp(cfg.survivorBuildingPercentage, 0, 100, 5)
+    cfg.survivorBuildingInterval = math.floor(clamp(cfg.survivorBuildingInterval, 0, 1000, 0))
+    for _, name in ipairs({"vehicles", "containers", "ground", "generators"}) do
+        cfg.aging[name] = clamp(cfg.aging[name], 0, 10, 1)
+    end
+    cfg.aging.canChance = clamp(cfg.aging.canChance, 0, 100, 2)
     cfg.barricadeOpeningPercentage = clamp(cfg.barricadeOpeningPercentage, 0, 100, 100)
     cfg.interiorClumping = clamp(cfg.interiorClumping, 0, 100, 60)
     cfg.interiorSpreadDistance = clamp(cfg.interiorSpreadDistance, 1, 8, 4)

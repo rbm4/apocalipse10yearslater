@@ -20,7 +20,8 @@ function M.new(jobs, now, count, decaySquare)
     local queued, recent, recentOrder = {}, {}, {}
     local recentSlot = 0
 
-    local function finish(job, partial)
+    local function finish(job, partial, cfg)
+        local previous = recent[job.id]
         recentSlot = recentSlot % RECENT_CAPACITY + 1
         local evicted = recentOrder[recentSlot]
         if evicted and recent[evicted.id] == evicted then recent[evicted.id] = nil end
@@ -28,6 +29,16 @@ function M.new(jobs, now, count, decaySquare)
         recentOrder[recentSlot], recent[job.id] = entry, entry
         queued[job.id] = nil
         count(partial and "buildingPassesPartial" or "buildingPassesComplete")
+        if cfg and cfg.perfLog and (job.tiles > 0 or job.storyTiles > 0 or job.storyFinished or partial) then
+            local story = job.encounter and job.encounter.story.id or "-"
+            local summary = string.format("%s survivor=%s story=%s tiles=%d storyTiles=%d unloadedSpans=%d deferredTiles=%d",
+                partial and "will retry" or "finished", tostring(job.survivor), story, job.tiles, job.storyTiles,
+                job.unloadedSpans, job.deferredTiles)
+            entry.summary = summary
+            if not previous or previous.summary ~= summary then
+                print("TYL: building " .. job.id .. " " .. summary)
+            end
+        end
         return true
     end
 
@@ -61,9 +72,11 @@ function M.new(jobs, now, count, decaySquare)
             if job.room >= rooms:size() then
                 if encounter and not job.partial then
                     encounter.record.done = true
+                    encounter.record.completedSquares = nil
+                    job.storyFinished = true
                     count("survivorStoriesComplete")
                 end
-                return finish(job, job.partial)
+                return finish(job, job.partial, cfg)
             end
             local room = rooms:get(job.room)
             local z = room:getZ()
@@ -91,6 +104,7 @@ function M.new(jobs, now, count, decaySquare)
                     local state = job.target
                     if not loaded then
                         job.partial, job.target = true, nil
+                        job.unloadedSpans = job.unloadedSpans + 1
                         job.x = chunkX + CHUNK_WIDTH
                     else
                         if not state then
@@ -105,9 +119,16 @@ function M.new(jobs, now, count, decaySquare)
                             if done == "square_unloaded" or done == "near_player"
                                 or done == "mutation_failed" or state.roadDeferred then
                                 job.partial = true
+                                job.deferredTiles = job.deferredTiles + 1
                             end
-                            if state.markedComplete and not state.storyPhase then count("buildingTilesComplete") end
-                            if done == true and encounter and not state.storyPhase then
+                            if state.markedComplete and not state.storyPhase then
+                                job.tiles = job.tiles + 1
+                                count("buildingTilesComplete")
+                            elseif state.storyPhase and done == true then
+                                job.storyTiles = job.storyTiles + 1
+                            end
+                            if done == true and encounter and not state.storyPhase
+                                and not Stories.squareComplete(encounter.record, state) then
                                 state.storyPhase = true
                             else
                                 job.target = nil
@@ -129,7 +150,8 @@ function M.new(jobs, now, count, decaySquare)
             count("buildingDiscoveriesSkippedSafehouse")
             return
         end
-        local survivor, rolled = SurvivorBuildings.classify(building, cfg.survivorBuildingPercentage)
+        local survivor, rolled = SurvivorBuildings.classify(
+            building, cfg.survivorBuildingPercentage, cfg.survivorBuildingInterval, cfg.perfLog)
         if rolled then
             count("survivorBuildingsRolled")
             if survivor then count("survivorBuildingsMarked") end
@@ -150,10 +172,16 @@ function M.new(jobs, now, count, decaySquare)
             end
         end
         if queued[id] or pending >= MAX_QUEUED then return end
-        local job = {id = id, building = building, survivor = survivor, room = 0, rect = 0}
+        local job = {id = id, building = building, survivor = survivor, room = 0, rect = 0,
+            tiles = 0, storyTiles = 0, unloadedSpans = 0, deferredTiles = 0}
         if survivor then
-            local record, story, rolledStory = Stories.getOrRoll(id)
-            if rolledStory then count("survivorStoryRolled." .. story.id) end
+            local record, story, rolledStory, roll, weight = Stories.getOrRoll(id)
+            if rolledStory then
+                count("survivorStoryRolled." .. story.id)
+                if cfg.perfLog then
+                    print(string.format("TYL: building %s story=%s roll=%d/%d", id, story.id, roll, weight))
+                end
+            end
             if story and not record.done then
                 job.encounter = {record = record, story = story, roomProbe = 0, spawnFailed = {}}
             elseif groundOnly then

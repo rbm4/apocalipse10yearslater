@@ -124,7 +124,7 @@ local function decayChunk(chunk, x, y, cfg, allowsEdit, classifiedBuildings)
                 local square = chunk:getGridSquare(localX, localY, z)
                 if square and square:getFloor() then
                     local state = {x = x + localX, y = y + localY, z = z, edited = {},
-                        sweepAllowsEdit = allowsEdit, classifiedBuildings = classifiedBuildings}
+                        sweepAllowsEdit = allowsEdit, classifiedBuildings = classifiedBuildings, skipAnimalSpawns = true}
                     local result
                     repeat
                         result = Scheduler.TYL_DecayRegionSquare(state, cfg, noBudget)

@@ -1,3 +1,5 @@
+local Admin = require("TYL_AdminDecay")
+local AgingJobs = require("Aging/TYL_AgingJobs")
 local NativeSync = require("Core/TYL_NativeSync")
 local BuildingDecay = require("Core/TYL_BuildingDecay")
 local SurvivorBuildings = require("Core/TYL_SurvivorBuildings")
@@ -13,6 +15,10 @@ local Blend = require("Vegetation/TYL_VegetationBlend")
 local M = {}
 local OWNER = "apocalipse10yearslater"
 local jobs = BPLib.Jobs.forMod(OWNER)
+local agingProbeJobs = BPLib.Jobs.forMod(OWNER .. ".aging.probe")
+local adminJobs = BPLib.Jobs.forMod(OWNER .. ".admin")
+local adminPatches = {}
+local ADMIN_PATCH_CAP = 4
 local serviceNow = isServer() and GameTime and GameTime.getServerTimeMills or getTimestampMs
 local SERVICE_KEY = OWNER .. ".decay"
 local SEED_DELAY_MS = 800
@@ -26,6 +32,7 @@ local CANDIDATE_PROBES = 16
 local MAX_SCAN_ADVANCES = 64
 local EXHAUSTED_RECHECK_MS = 5000
 local PATCH_CAP = 2
+local AGING_PROBE_CAP = 64
 local MIN_PLAYER_DISTANCE = 12
 local NEARBY_RADIUS = 4
 local PATCH_OFFSETS = {
@@ -48,16 +55,18 @@ for distance = 0, NEARBY_RADIUS do
 end
 
 local patches = {}
+local agingProbeBatch
 local blendTicket
 local pruneRequested = false
 local playerCursor = 0
 local reseedPlayer
-local nextSeedAt = 0
+local nextSeedAt, nextAgingAt = 0, 0
 local nextPruneAt
 local clockStart
 local trace
 local nextTraceMs
-local loadDecayRemaining = LOAD_DECAY_BUDGET_MS
+local loadDecayBudget = LOAD_DECAY_BUDGET_MS
+local loadDecayRemaining = loadDecayBudget
 
 local function inRange(box, x, y, cfg)
     local radius = math.floor(cfg.optimization.radius)
@@ -94,6 +103,24 @@ local function isNearPlayer(x, y, distance)
     end
     return false
 end
+
+local function canAge(square, cfg)
+    local x, y, z = square:getX(), square:getY(), square:getZ()
+    if C.cell:getGridSquare(x, y, z) ~= square or isNearPlayer(x, y, minimumPlayerDistance(cfg)) then return false end
+    return not isServer() or SafeHouse.getSafeHouse(square) == nil
+end
+
+local discoverAging, revisitAging, resetAging = AgingJobs.new(
+    BPLib, OWNER, Data.TYL_GetConfig, canAge, function() return C.cell end)
+
+local function resetAgingWorld()
+    nextAgingAt = 0
+    agingProbeBatch = nil
+    adminPatches = {}
+    resetAging()
+end
+if Events.OnInitGlobalModData then Events.OnInitGlobalModData.Add(resetAgingWorld) end
+if Events.OnDisconnect then Events.OnDisconnect.Add(resetAgingWorld) end
 
 local function playerBox(player)
     for i = 1, C.boxCount do
@@ -144,6 +171,8 @@ end
 
 local function recordStage(state, stageEdits, elapsedMs)
     local name, result = state.stageName, state.stageResult
+    local sequence = state.ticket and state.ticket.sequence
+    local ticketLabel = sequence and tostring(sequence) or "-"
     if name then
         local stage = trace.stages[name]
         if not stage then
@@ -156,16 +185,16 @@ local function recordStage(state, stageEdits, elapsedMs)
         stage.maxMs = math.max(stage.maxMs, elapsedMs)
         if elapsedMs > trace.maxStageMs then
             trace.maxStageMs = elapsedMs
-            trace.slowestStage = string.format("%s/%.1fms/ticket:%d/square:%d,%d,%d/editedSquares:%d",
-                name, elapsedMs, state.ticket.sequence, state.x, state.y, state.z, edits)
+            trace.slowestStage = string.format("%s/%.1fms/ticket:%s/square:%d,%d,%d/editedSquares:%d",
+                name, elapsedMs, ticketLabel, state.x, state.y, state.z, edits)
         end
     end
     if state.markedComplete then
         countTrace("tilesMarkedComplete")
         local edits = editedSquareCount(state.edited)
         countTrace(edits > 0 and "tilesWithJobEdits" or "tilesWithoutJobEdits")
-        trace.lastComplete = string.format("%d,%d,%d/ticket:%d/editedSquares:%d",
-            state.x, state.y, state.z, state.ticket.sequence, edits)
+        trace.lastComplete = string.format("%d,%d,%d/ticket:%s/editedSquares:%d",
+            state.x, state.y, state.z, ticketLabel, edits)
     end
 end
 
@@ -242,34 +271,45 @@ local function decaySquare(state, cfg, overBudget, ruleStep, building)
         countTrace("jobsStarted")
     end
     local x, y, z = state.x, state.y, state.z
-    local distance = minimumPlayerDistance(cfg)
+    local area = state.adminArea
+    local distance = area and 0 or minimumPlayerDistance(cfg)
     local square = C.cell:getGridSquare(x, y, z)
     if not square then return "square_unloaded" end
     if not square:getFloor() then return "no_floor" end
+    if area and SafeHouse.getSafeHouse(square) then return "safehouse" end
     if building and square:getBuildingDef() ~= building then return "outside_building" end
-    if not storyPhase and Progress.read(square) == Progress.COMPLETE
-        and not Rules.TYL_HasCompletedWork(square, cfg) and not state.roadWear then
-        return finishJob("jobExit.already_complete")
+    if building and not state.agingDiscovered then
+        discoverAging(square, cfg, false)
+        state.agingDiscovered = true
     end
-
-    local started = U.TYL_NowMs()
-    if isNearPlayer(x, y, distance) then return "near_player" end
     if state.classifiedBuildings and not state.checkedBuilding then
         local definition = square:getBuildingDef()
         if definition then
             local id = definition:getIDString()
             if not state.classifiedBuildings[id] then
                 if not SurvivorBuildings.isClaimed(definition) then
-                    SurvivorBuildings.classify(definition, cfg.survivorBuildingPercentage)
+                    SurvivorBuildings.classify(
+                        definition, cfg.survivorBuildingPercentage, cfg.survivorBuildingInterval, cfg.perfLog)
                 end
                 state.classifiedBuildings[id] = true
             end
         end
         state.checkedBuilding = true
     end
+    if not storyPhase and not state.replayDecay and Progress.read(square) == Progress.COMPLETE
+        and not Rules.TYL_HasCompletedWork(square, cfg) and not state.roadWear then
+        return finishJob("jobExit.already_complete")
+    end
+
+    local started = U.TYL_NowMs()
+    if isNearPlayer(x, y, distance) then return "near_player" end
     C.decayCanEdit = function(targetX, targetY, targetZ)
         if state.unloaded then return false end
-        if state.sweepAllowsEdit then
+        if area then
+            if targetZ ~= area.z or math.abs(targetX - area.x) > 1 or math.abs(targetY - area.y) > 1 then
+                return false
+            end
+        elseif state.sweepAllowsEdit then
             if not state.sweepAllowsEdit(targetX, targetY) then return false end
         elseif not building and targetZ ~= 0 then
             return false
@@ -279,6 +319,7 @@ local function decaySquare(state, cfg, overBudget, ruleStep, building)
             state.unloaded = true
             return false
         end
+        if area and SafeHouse.getSafeHouse(live) then return false end
         if targetX == x and targetY == y and targetZ == z then
             if live ~= square then state.unloaded = true end
             return not state.unloaded
@@ -329,12 +370,74 @@ local function decaySquare(state, cfg, overBudget, ruleStep, building)
         if state.alreadyComplete then return finishJob("jobExit.already_complete") end
         if state.roadDeferred then return finishJob("jobExit.road_wear_deferred") end
         if state.roadMigrated then return finishJob("jobsRoadWearUpdated") end
+        if state.stageName == "graffiti" then return finishJob("jobsGraffitiChecked") end
         return finishJob("jobExit.stage_failed")
     end
     return true
 end
 
 local buildings = BuildingDecay.new(BPLib.Jobs.forMod(OWNER .. ".building"), serviceNow, countTrace, decaySquare)
+
+local function liveAdmin(player)
+    return isServer() and Admin.isAdmin(player) and getPlayerByOnlineID(player:getOnlineID()) == player
+end
+
+local function runAdminDecay(patch, overBudget)
+    local cfg = Data.TYL_GetConfig()
+    if not C.cell or not cfg or cfg._sbxPending or not liveAdmin(patch.player)
+        or not Admin.canTarget(patch.player, patch.x, patch.y, patch.z) then
+        return finishJob("adminPatchStopped")
+    end
+    while patch.next <= #PATCH_OFFSETS and not overBudget() do
+        local state = patch.target
+        if not state then
+            local offset = PATCH_OFFSETS[patch.next]
+            local x, y = patch.x + offset[1], patch.y + offset[2]
+            local square = C.cell:getGridSquare(x, y, patch.z)
+            if square and square:getFloor() and not SafeHouse.getSafeHouse(square) then
+                discoverAging(square, cfg, patch.z == 0)
+                local stamp = Progress.read(square)
+                local replay = stamp == Progress.COMPLETE or stamp == Progress.LEGACY_COMPLETE
+                state = {x = x, y = y, z = patch.z, edited = {}, adminArea = patch, ticket = patch.ticket,
+                    replayDecay = replay, skipAnimalSpawns = replay, classifiedBuildings = patch.classifiedBuildings}
+                patch.target = state
+            end
+        end
+        local result = state and decaySquare(state, cfg, overBudget, Rules.TYL_DecayStep)
+        if result ~= false then
+            if result == true then patch.completed = patch.completed + 1 end
+            patch.target, patch.next = nil, patch.next + 1
+        end
+    end
+    if patch.next <= #PATCH_OFFSETS then return false end
+    print(string.format("TYL: admin decay at %d,%d,%d processed %d of %d squares",
+        patch.x, patch.y, patch.z, patch.completed, #PATCH_OFFSETS))
+    return finishJob("adminPatchesCompleted")
+end
+
+function M.TYL_QueueAdminDecay(player, args)
+    if not liveAdmin(player) or type(args) ~= "table" then return end
+    local x, y, z = args.x, args.y, args.z
+    if not Admin.canTarget(player, x, y, z) or not C.gmdReady then return end
+    local cell = C.apiCell()
+    local square = cell and cell:getGridSquare(x, y, z)
+    if not square or not square:getFloor() or SafeHouse.getSafeHouse(square) then return end
+
+    local owner = player:getOnlineID()
+    local pending = 0
+    for id, ticket in pairs(adminPatches) do
+        if active(ticket) then pending = pending + 1 else adminPatches[id] = nil end
+    end
+    if adminPatches[owner] or pending >= ADMIN_PATCH_CAP then return end
+    C.cell = cell
+    local patch = {player = player, x = x, y = y, z = z, next = 1, completed = 0, classifiedBuildings = {}}
+    patch.ticket = adminJobs.start(runAdminDecay, patch)
+    if patch.ticket then
+        adminPatches[owner] = patch.ticket
+        print(string.format("TYL: %s queued admin decay at %d,%d,%d", player:getUsername(), x, y, z))
+        countTrace("adminPatchesQueued")
+    end
+end
 
 function M.TYL_PrepareRegionDecay()
     if not C.gmdReady then return end
@@ -379,6 +482,7 @@ local function decayLoadingChunk(chunk, cfg, overBudget, handledBySweep)
                     handledBySweep = nil
                 end
                 buildings.discover(square, cfg)
+                discoverAging(square, cfg, true)
                 originX, originY = x - localX, y - localY
                 if C.decayCanEdit(x, y, 0)
                     and (Progress.read(square) ~= Progress.COMPLETE or Rules.TYL_HasCompletedWork(square, cfg))
@@ -399,10 +503,16 @@ local function decayLoadingChunk(chunk, cfg, overBudget, handledBySweep)
     end
 end
 
+function M.TYL_SetBudgets(chunkLoadMs, tickMs)
+    loadDecayBudget = chunkLoadMs
+    loadDecayRemaining = math.min(loadDecayRemaining, chunkLoadMs)
+    if BPLib.Jobs.setTickBudget then BPLib.Jobs.setTickBudget(tickMs) end
+end
+
 -- GameServer runs map preupdate before OnTickEvenPaused. Reset here for the next
 -- frame so every cell integrated in the current preupdate shares the same allowance.
 function M.TYL_ResetLoadDecayBudget()
-    loadDecayRemaining = LOAD_DECAY_BUDGET_MS
+    loadDecayRemaining = loadDecayBudget
 end
 
 function M.TYL_DecayOnChunkLoad(chunk, handledBySweep)
@@ -537,6 +647,55 @@ local function servicePatches()
     end
 end
 
+local function patchSquare(cfg, box, x, y, z, exclusionDistance)
+    if not inRange(box, x, y, cfg) or nearbyPlayer(x, y, x, y, exclusionDistance) then return end
+    local square = C.cell:getGridSquare(x, y, z)
+    if square and square:getFloor() then return square end
+end
+
+local function runAgingProbes(batch, overBudget)
+    local cfg = Data.TYL_GetConfig()
+    if not C.cell or not cfg or cfg._sbxPending or cfg.optimization.radius < 1 then return true end
+    local exclusionDistance = minimumPlayerDistance(cfg)
+    while batch.next <= #batch.seeds and not overBudget() do
+        local seed = batch.seeds[batch.next]
+        local box = playerBox(seed.player)
+        if box then
+            local offset = PATCH_OFFSETS[batch.offset]
+            local square = patchSquare(cfg, box, seed.x + offset[1], seed.y + offset[2], seed.z, exclusionDistance)
+            if square and not batch.seen[square] then
+                batch.seen[square] = true
+                discoverAging(square, cfg, true)
+            end
+            batch.offset = batch.offset + 1
+        end
+        if not box or batch.offset > #PATCH_OFFSETS then
+            batch.next, batch.offset = batch.next + 1, 1
+        end
+    end
+    return batch.next > #batch.seeds
+end
+
+local function enqueueAgingProbe(square, player, x, y, z)
+    local batch = agingProbeBatch
+    if not batch or not active(batch.ticket) then
+        batch = {seeds = {}, centers = {}, seen = {}, next = 1, offset = 1}
+        batch.ticket = agingProbeJobs.start(runAgingProbes, batch)
+        if not batch.ticket then return false end
+        agingProbeBatch = batch
+    end
+    local centers = batch.centers[player]
+    if centers and centers[square] then return true end
+    if #batch.seeds >= AGING_PROBE_CAP then return false end
+    if not centers then
+        centers = {}
+        batch.centers[player] = centers
+    end
+    centers[square] = true
+    batch.seeds[#batch.seeds + 1] = {player = player, x = x, y = y, z = z}
+    return true
+end
+
 local function queueCandidate(cfg, box, x, y, z, nearby, exclusionDistance, now, square)
     if not square then
         countTrace("probeSkip.missing_square")
@@ -547,14 +706,22 @@ local function queueCandidate(cfg, box, x, y, z, nearby, exclusionDistance, now,
         return false
     end
     buildings.discover(square, cfg)
+    local stamp = Progress.read(square)
+    if stamp == Progress.COMPLETE and not Rules.TYL_HasCompletedWork(square, cfg) then
+        local rates = cfg.aging
+        if (rates.vehicles > 0 or rates.containers > 0 or rates.ground > 0 or rates.generators > 0)
+            and not enqueueAgingProbe(square, box.player, x, y, z) then
+            countTrace("probeYield.aging_queue_full")
+            return "rejected"
+        end
+        countTrace("probeSkip.already_complete")
+        return false
+    end
+
+    discoverAging(square, cfg, true)
     local failed = box.failedDecaySeed
     if failed and x == failed.x and y == failed.y and z == failed.z and now < failed.retryAt then
         countTrace("probeSkip.failed_seed")
-        return false
-    end
-    local stamp = Progress.read(square)
-    if stamp == Progress.COMPLETE and not Rules.TYL_HasCompletedWork(square, cfg) then
-        countTrace("probeSkip.already_complete")
         return false
     end
     if targetReserved(x, y, z) then
@@ -566,10 +733,10 @@ local function queueCandidate(cfg, box, x, y, z, nearby, exclusionDistance, now,
     for i = 2, #PATCH_OFFSETS do
         local offset = PATCH_OFFSETS[i]
         local nx, ny = x + offset[1], y + offset[2]
-        if inRange(box, nx, ny, cfg) and not nearbyPlayer(nx, ny, nx, ny, exclusionDistance) then
-            local neighbor = C.cell:getGridSquare(nx, ny, z)
-            if neighbor and neighbor:getFloor() and (Progress.read(neighbor) ~= Progress.COMPLETE
-                or Rules.TYL_HasCompletedWork(neighbor, cfg)) then
+        local neighbor = patchSquare(cfg, box, nx, ny, z, exclusionDistance)
+        if neighbor then
+            discoverAging(neighbor, cfg, true)
+            if Progress.read(neighbor) ~= Progress.COMPLETE or Rules.TYL_HasCompletedWork(neighbor, cfg) then
                 targets[#targets + 1] = {x = nx, y = ny, z = z}
             end
         end
@@ -765,11 +932,19 @@ local function serviceDecay()
     end
     servicePatches()
     if trace then flushTrace(now) end
-    if not cfg or cfg._sbxPending or cfg.optimization.radius < 1 or C.boxCount == 0 then
+    if not cfg or cfg._sbxPending or cfg.optimization.radius < 1 then
         nextSeedAt = 0
         return IDLE_DELAY_MS
     end
 
+    if now >= nextAgingAt then
+        revisitAging()
+        nextAgingAt = now + IDLE_DELAY_MS
+    end
+    if C.boxCount == 0 then
+        nextSeedAt = 0
+        return IDLE_DELAY_MS
+    end
     if now >= nextSeedAt then
         scheduleDecay(cfg, now)
         nextSeedAt = now + SEED_DELAY_MS
