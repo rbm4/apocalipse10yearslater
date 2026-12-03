@@ -1,5 +1,6 @@
 local TYL_C = require("Core/TYL_Cache")
 local Opt = require("Core/TYL_Optimization")
+local DecayPresets = require("TYL_DecayPresets")
 
 local TYL_GetOptimizationConfig = Opt.TYL_GetOptimizationConfig
 local TYL_GetOptimizationLevel = Opt.TYL_GetOptimizationLevel
@@ -21,7 +22,7 @@ TYL_DATA.FLOORLEAVES_MAX_Z = 29
 TYL_DATA.TRASH_MAX_Z = 29
 TYL_DATA.VINES_MAX_Z = 29
 TYL_DATA.VINE_CLUSTER_MAX_Z = 29
-TYL_DATA.VEHICLES_MAX_Z = 0
+TYL_DATA.GROUND_MAX_Z = 0
 TYL_DATA.ANIMALS_MAX_Z = 0
 
 TYL_DATA.MAX_Z = 29
@@ -460,18 +461,6 @@ TYL_DATA.treesJumboXXL = {
     "e_yellowwoodJUMBOXXL_1_2",
 }
 
-TYL_DATA.vehicleList = {}
-TYL_DATA.vehicleDirList = {
-    "N",
-    "E",
-    "S",
-    "W",
-    "NW",
-    "NE",
-    "SW",
-    "SE",
-}
-TYL_DATA.vehiculeSide = { "Front", "Rear", "Left", "Right" }
 TYL_DATA.grass = {
     "e_newgrass_1_34",
     "e_newgrass_1_33",
@@ -840,7 +829,7 @@ local function legacyOptions(sandbox, optimization)
     return {
         optimization = {
             name = optimization.name,
-            radius = radiusValue > 0 and radiusValue or optimization.radius,
+            radius = radiusValue,
             trees = feature("TYL.enableTrees", optimization.trees),
             bushes = feature("TYL.enableBushes", optimization.bushes),
             grass = feature("TYL.enableGrass", optimization.grass),
@@ -856,7 +845,7 @@ local function legacyOptions(sandbox, optimization)
         },
 
         treePercentageOnRoad = TYL_GetSandboxValue(sandbox, "TYL.treePercentageOnRoad", 0),
-        bushesPercentageOnRoad = TYL_GetSandboxValue(sandbox, "TYL.bushesPercentageOnRoad", 1),
+        bushesPercentageOnRoad = TYL_GetSandboxValue(sandbox, "TYL.bushesPercentageOnRoad", 2),
         grassPercentageOnRoad = TYL_GetSandboxValue(sandbox, "TYL.grassPercentageOnRoad", 60),
         floorleavesPercentageOnRoad = TYL_GetSandboxValue(sandbox, "TYL.floorleavesPercentageOnRoad", 7),
         customGrassPercentageOnRoad = TYL_GetSandboxValue(sandbox, "TYL.customGrassPercentageOnRoad", 0),
@@ -907,7 +896,7 @@ local function legacyOptions(sandbox, optimization)
                 chance = TYL_GetSandboxValue(sandbox, "TYL.clusterChanceRoad", 100),
             },
         },
-        bushesPercentage = TYL_GetSandboxValue(sandbox, "TYL.bushesPercentage", 7),
+        bushesPercentage = TYL_GetSandboxValue(sandbox, "TYL.bushesPercentage", 10),
         bushesIndoor = TYL_GetSandboxValue(sandbox, "TYL.bushesIndoor", false),
         grassOverlayMode = TYL_GetSandboxValue(sandbox, "TYL.grassOverlayMode", false),
         grassPercentage = TYL_GetSandboxValue(sandbox, "TYL.grassPercentage", 30),
@@ -934,20 +923,19 @@ local function legacyOptions(sandbox, optimization)
         ruinedDoorPercentage = TYL_GetSandboxValue(sandbox, "TYL.ruinedDoorPercentage", 30),
         overgrowthOpeningBonusPercentage = TYL_GetSandboxValue(sandbox, "TYL.overgrowthOpeningBonusPercentage", 27),
 
-        trashPercentage = TYL_GetSandboxValue(sandbox, "TYL.trashPercentage", 1),
-        trashNearObjectsPercentage = TYL_GetSandboxValue(sandbox, "TYL.trashNearObjectsPercentage", 3),
-        trashOnRoadPercentage = TYL_GetSandboxValue(sandbox, "TYL.trashOnRoadPercentage", 1),
-        trashPercentageInterior = TYL_GetSandboxValue(sandbox, "TYL.trashPercentageInterior", 7),
+        trashPercentage = TYL_GetSandboxValue(sandbox, "TYL.trashPercentage", 3),
+        trashNearObjectsPercentage = TYL_GetSandboxValue(sandbox, "TYL.trashNearObjectsPercentage", 7),
+        trashOnRoadPercentage = TYL_GetSandboxValue(sandbox, "TYL.trashOnRoadPercentage", 3),
+        trashPercentageInterior = TYL_GetSandboxValue(sandbox, "TYL.trashPercentageInterior", 12),
 
         roofPercentage = TYL_GetSandboxValue(sandbox, "TYL.roofPercentage", 5),
-        vehiclePercentage = TYL_GetSandboxValue(sandbox, "TYL.vehiclePercentage", 1),
         fencePercentage = TYL_GetSandboxValue(sandbox, "TYL.fencePercentage", 45),
         animalsPercentage = TYL_GetSandboxValue(sandbox, "TYL.animalsPercentage", 2),
 
         damagedObjectsPercentage = TYL_GetSandboxValue(sandbox, "TYL.damagedObjectsPercentage", 3),
 
-        dirtCrackOverlayPercentage = TYL_GetSandboxValue(sandbox, "TYL.dirtCrackOverlayPercentage", 0),
-        roadCrackOverlayPercentage = TYL_GetSandboxValue(sandbox, "TYL.roadCrackOverlayPercentage", 0),
+        dirtCrackOverlayPercentage = TYL_GetSandboxValue(sandbox, "TYL.dirtCrackOverlayPercentage", 15),
+        roadCrackOverlayPercentage = TYL_GetSandboxValue(sandbox, "TYL.roadCrackOverlayPercentage", 22),
 
         roadClusterDropoffPercentage = TYL_GetSandboxValue(sandbox, "TYL.roadClusterDropoffPercentage", 60.0),
 
@@ -972,8 +960,7 @@ SBX.GROUPS = {
                  { v = { 1, false, 27, 4, 3, 24, 4, 60 } }, { v = { 2, true, 42, 6, 4, 30, 4, 60 } } } },
     { id = "vegetation", key = "TYL.vegetationPreset", def = 2, custom = 4,
       fields = { "treePercentage", "bushesPercentage", "grassPercentage", "floorleavesPercentage", "customGrassPercentage" },
-      flags = {},
-      levels = { { v = { 1, 4, 15, 3, 2 } }, { v = { 2, 7, 30, 9, 4 } }, { v = { 5, 11, 45, 15, 6 } } } },
+      flags = {} },
     { id = "blends", key = "TYL.blendPreset", def = 2, custom = 4, fields = { "blendWildness", "noiseSizePercentage" },
       flags = {}, levels = { { v = { 1, 20 } }, { v = { 1, 20 } }, { v = { 2, 20 } } } },
     { id = "reclamation", key = "TYL.reclamationPreset", def = 3, custom = 5, fields = { "blendAbandonment" }, flags = {},
@@ -986,13 +973,9 @@ SBX.GROUPS = {
     { id = "road", key = "TYL.roadOvergrowth", def = 3, custom = 5,
       fields = { "treePercentageOnRoad", "bushesPercentageOnRoad", "grassPercentageOnRoad", "floorleavesPercentageOnRoad",
                  "customGrassPercentageOnRoad", "enableRoadGrowth", "roadClusterDropoffPercentage" },
-      flags = {},
-      levels = { { v = { 0, 0, 0, 0, 0, false, 60.0 } }, { v = { 0, 0, 30, 3, 0, true, 45.0 } },
-                 { v = { 0, 1, 60, 7, 0, true, 60.0 } }, { v = { 1, 2, 70, 15, 3, true, 70.0 } } } },
-    { id = "cracks", key = "TYL.surfaceCracks", def = 1, custom = 5,
-      fields = { "roadCrackOverlayPercentage", "dirtCrackOverlayPercentage" }, flags = { "cracks" },
-      levels = { { v = { 0, 0 }, on = true }, { v = { 15, 10 }, on = true }, { v = { 30, 25 }, on = true },
-                 { v = { 50, 40 }, on = true } } },
+      flags = {} },
+    { id = "cracks", key = "TYL.surfaceCracks", def = 2, custom = 5,
+      fields = { "roadCrackOverlayPercentage", "dirtCrackOverlayPercentage" }, flags = { "cracks" } },
     { id = "damage", key = "TYL.buildingDamage", def = 3, custom = 5,
       fields = { "ruinedWindowPercentage", "ruinedDoorPercentage", "wallPercentage", "roofPercentage", "fencePercentage",
                  "damagedObjectsPercentage" },
@@ -1001,19 +984,22 @@ SBX.GROUPS = {
                  { v = { 35, 30, 3, 5, 45, 3 }, on = true }, { v = { 60, 55, 15, 20, 75, 12 }, on = true } } },
     { id = "trash", key = "TYL.trashLevel", def = 3, custom = 5,
       fields = { "trashPercentage", "trashNearObjectsPercentage", "trashOnRoadPercentage", "trashPercentageInterior" },
-      flags = {},
-      levels = { { v = { 0, 0, 0, 0 } }, { v = { 1, 4, 1, 9 } }, { v = { 1, 3, 1, 7 } }, { v = { 1, 4, 1, 6 } } } },
+      flags = {} },
     { id = "barricades", key = "TYL.barricadedHouses", def = 3, custom = 5,
       fields = { "barricadePercentage", "barricadedHousePercentage", "barricadeOpeningPercentage" }, flags = { "barricades" },
       levels = { { v = { 60, 20, 100 }, on = false }, { v = { 30, 10, 15 }, on = true }, { v = { 60, 20, 25 }, on = true },
                  { v = { 80, 30, 35 }, on = true } } },
-    { id = "vehicles", key = "TYL.abandonedVehicles", def = 2, custom = 5,
-      fields = { "vehiclePercentage" }, flags = {},
-      levels = { { v = { 0 } }, { v = { 1 } }, { v = { 3 } }, { v = { 5 } } } },
     { id = "animals", key = "TYL.animalLevel", def = 3, custom = 4,
       fields = { "animalsPercentage" }, flags = { "animals" },
       levels = { { v = { 5 }, on = false }, { v = { 1 }, on = true }, { v = { 2 }, on = true } } },
 }
+for _, group in ipairs(SBX.GROUPS) do
+    local preset = DecayPresets[group.id]
+    if preset then
+        group.levels, group.previous = {}, preset.previous
+        for i, values in ipairs(preset.levels) do group.levels[i] = {v = values} end
+    end
+end
 SBX.CLUSTER_DEF = { vines = { 3, 50, 60, 100 }, grass = { 3, 50, 60, 100 }, bushes = { 3, 50, 40, 100 },
     trees = { 3, 50, 40, 100 }, trash = { 3, 0, 60, 100 }, floorleaves = { 3, 0, 60, 100 }, road = { 3, 50, 60, 100 } }
 SBX.CLUSTER_AGE = {
@@ -1026,9 +1012,11 @@ SBX.CLUSTER_AGE = {
 }
 SBX.CLUSTER_BY = { trees = "vegetation", bushes = "vegetation", grass = "vegetation", floorleaves = "vegetation",
     vines = "vines", road = "road", trash = "vegetation" }
-SBX.PERF_KEY, SBX.PERF_DEF, SBX.PERF_CUSTOM = "TYL.performancePreset", 2, 4
+SBX.PERF_KEY, SBX.PERF_DEF, SBX.PERF_CUSTOM, SBX.PERF_MAX = "TYL.performancePreset", 2, 4, 8
 SBX.PERF = { { name = "Performance", radius = 40 }, { name = "Balanced", radius = 50 },
-             { name = "Quality", radius = 80 } }
+             { name = "Quality", radius = 50 }, [5] = { name = "10 tiles", radius = 10 },
+             [6] = { name = "20 tiles", radius = 20 }, [7] = { name = "30 tiles", radius = 30 },
+             [8] = { name = "Off", radius = 0 } }
 M.SBX = SBX
 
 local FP_CLUSTER = { trees = "trees", bushes = "bushes", grass = "grass", leaves = "floorleaves", vines = "vines" }
@@ -1195,7 +1183,10 @@ local function applyGroups(cfg, sandbox)
         else
             keepOld = legacy and not st.rel[g.id]
         end
-        if not keepOld and lv ~= g.custom and g.custom and (not matchesAnyLevel(cfg, g) or matchesPrev(cfg, g, lv, st)) then
+        local savedPreset = g.previous and matchesVals(cfg, g, g.previous[lv])
+        if savedPreset then keepOld = false end
+        if not keepOld and not savedPreset and lv ~= g.custom and g.custom
+            and (not matchesAnyLevel(cfg, g) or matchesPrev(cfg, g, lv, st)) then
             lv = g.custom
             age[g.id] = lv
         end
@@ -1256,7 +1247,7 @@ local function applyGroups(cfg, sandbox)
         local b = TYL_GetSandboxValue(sandbox, "TYL.blendEnabled", 1)
         cfg.blendEnabled = not (raw == 3 or b == false or b == "false")
     end
-    local pv = level(sandbox, SBX.PERF_KEY, SBX.PERF_DEF, SBX.PERF_CUSTOM)
+    local pv = level(sandbox, SBX.PERF_KEY, SBX.PERF_DEF, SBX.PERF_MAX)
     local keepOld
     if pv ~= SBX.PERF_DEF then
         keepOld = false
@@ -1271,8 +1262,7 @@ local function applyGroups(cfg, sandbox)
     end
     if not keepOld then
         if pv == SBX.PERF_CUSTOM then
-            local r = TYL_ToNumber(TYL_GetSandboxValue(sandbox, "TYL.optimizationRadius", 50)) or 50
-            o.radius = r > 0 and r or SBX.PERF[SBX.PERF_DEF].radius
+            o.radius = TYL_ToNumber(TYL_GetSandboxValue(sandbox, "TYL.optimizationRadius", 50)) or 50
             o.name = "Custom"
         else
             local P = SBX.PERF[pv]
@@ -1379,7 +1369,9 @@ local function TYL_GetConfig()
         return value
     end
 
-    cfg.optimization.radius = clamp(cfg.optimization.radius, 0, 1000, 0)
+    cfg.optimization.radius = clamp(cfg.optimization.radius, 0, 50, 0)
+    local hidden = TYL_GetSandboxValue(sandbox, "TYL.decayRequireHidden", false)
+    cfg.decayRequireHidden = hidden == true or hidden == "true" or hidden == 2
     local plRaw = TYL_GetSandboxValue(sandbox, "TYL.perfLog", false)
     cfg.perfLog = plRaw == true or plRaw == "true" or plRaw == 2
     cfg.bushesIndoor = cfg.bushesIndoor == true

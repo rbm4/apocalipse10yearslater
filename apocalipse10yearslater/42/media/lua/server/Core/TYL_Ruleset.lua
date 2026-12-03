@@ -14,12 +14,13 @@ local Grass = require("Vegetation/TYL_Grass")
 local Bushes = require("Vegetation/TYL_Bushes")
 local Vines = require("Vegetation/TYL_Vines")
 local Roads = require("Urban/TYL_Roads")
+local RoadWear = require("Urban/TYL_RoadWear")
+local Grime = require("Urban/TYL_FloorGrime")
 local Interior = require("Urban/TYL_Interior")
 local Bar = require("Urban/TYL_Barricades")
 local Animals = require("Vegetation/TYL_Animals")
 local MP = require("Core/TYL_Multiplayer")
 local OD = require("Urban/TYL_ObjectDecay")
-local VehGen = require("Urban/TYL_VehicleGeneration")
 local function info(...) if TYL_VERBOSE then print(...) end end
 
 local SQ = U.SQ
@@ -104,7 +105,6 @@ local random_instance = U.random_instance
 local TYL_Abs = math.abs
 local TYL_Ceil = math.ceil
 local TYL_NowMs = U.TYL_NowMs
-local TYL_ProcessSquareVehicles = VehGen.TYL_ProcessSquareVehicles
 
 local Rec = (function()
 local M = {}
@@ -478,7 +478,7 @@ local function AddCfg(cfg, oldP, newP, oldE)
     end
     opt.animals, opt.cracks, opt.walls = false, false, false
     opt.roofs, opt.generic, opt.barricades, opt.overgrowth = false, false, false, false
-    c.animalsPercentage, c.vehiclePercentage = 0, 0
+    c.animalsPercentage = 0
     c.trashPercentage, c.trashNearObjectsPercentage = 0, 0
     c.trashOnRoadPercentage, c.trashPercentageInterior = 0, 0
     c.damagedObjectsPercentage = 0
@@ -764,15 +764,10 @@ local function TYL_ProcessSquareNature(square, cfg, px, py, pz, part)
     local x = px or square:getX()
     local y = py or square:getY()
     local terrain = TYL_TerrainAt(square, x, y, z)
-    local isRoad = TYL_ZInLimit(z, TYL_DATA.VEHICLES_MAX_Z) and TYL_IsRoadOn(terrain)
-
-    if part == "vehicle" then
-        if isRoad then TYL_ProcessSquareVehicles(square, cfg, x, y, z) end
-        return
-    end
+    local isRoad = TYL_ZInLimit(z, TYL_DATA.GROUND_MAX_Z) and TYL_IsRoadOn(terrain)
 
     if part == "animal" then
-        if not TYL_ZInLimit(z, TYL_DATA.VEHICLES_MAX_Z) then return end
+        if not TYL_ZInLimit(z, TYL_DATA.GROUND_MAX_Z) then return end
         if cfg.optimization.animals and cfg.animalsPercentage >= TYL_Random(random_instance, 1, 500) then
             if TYL_Random(random_instance, 1, 20) == 1 and square:isOutside() then
                 local validDefs = TYL_GetValidAnimalDefs()
@@ -936,7 +931,7 @@ local function TYL_ProcessSquareNature(square, cfg, px, py, pz, part)
             if isInterior then
                 currentTrashChance = TYL_ToNumber(cfg.trashPercentageInterior) or 0
             elseif isRoad then
-                currentTrashChance = TYL_ToNumber(cfg.trashOnRoadPercentage) or 0
+                currentTrashChance = math.min(100, 2 * (TYL_ToNumber(cfg.trashOnRoadPercentage) or 0))
             else
                 if TYL_HasRoom(terrain) then
                     isUrban = true
@@ -1051,42 +1046,10 @@ local function TYL_ProcessSquareObjects(square, cfg, px, py, pz)
 
             if not skipObject and cfg.optimization.cracks then
                 if
-                    SQ.isTileInArray(spriteName, TYL_DATA.road)
-                    and cfg.roadCrackOverlayPercentage >= TYL_Random(random_instance, 1, 101)
-                then
-                    local blendsType = "street"
-
-                    if TYL_Random(random_instance, 1, 10) == 1 then
-                        blendsType = "dirt"
-                    end
-
-                    local overlayName = "blends_"
-                        .. blendsType
-                        .. "overlays_01_"
-                        .. TYL_ToString(TYL_Random(random_instance, 0, 31))
-
-                    local overlay = TYL_Sprite(overlayName)
-
-                    if overlay then
-                        local att = obj:getAttachedAnimSprite()
-                        if not att then
-                            obj:setAttachedAnimSprite(ArrayList.new())
-                            att = obj:getAttachedAnimSprite()
-                        end
-                        att:add(overlay:newInstance())
-
-                        U.TYL_MarkEditedAt(x, y, sqZ)
-                        NativeSync.sprite(obj)
-
-                        skipObject = true
-                    end
-                end
-
-                if
-                    not skipObject
-                    and SQ.isTileInArray(spriteName, TYL_DATA.natural)
+                    SQ.isTileInArray(spriteName, TYL_DATA.natural)
+                    and not SQ.isTileInArray(spriteName, TYL_DATA.road)
                     and not (obj:hasModData() and obj:getModData().TYLPIECE == true)
-                    and cfg.dirtCrackOverlayPercentage >= TYL_Random(random_instance, 1, 101)
+                    and math.min(100, 2 * cfg.dirtCrackOverlayPercentage) >= TYL_Random(random_instance, 1, 101)
                 then
                     local overlayName = "blends_dirtoverlays_01_" .. TYL_ToString(TYL_Random(random_instance, 0, 31))
 
@@ -1165,22 +1128,12 @@ M.RecGen = RecGen
 M.Rec = Rec
 
 local function TYL_ApplyBaselineDecay(square, _, x, y, z)
-    local floor = square:getFloor()
-    assert(floor, "baseline decay needs a floor")
-    -- Vary the grime by position so retries use the same sprite.
-    local spriteName = "overlay_grime_floor_01_" .. ((x + 3 * y + z) % 4)
-    local sprite = assert(TYL_Sprite(spriteName), "missing baseline decay sprite " .. spriteName)
-    if not floor:isAttachedAnimSprite(sprite) then
-        floor:addAttachedAnimSprite(sprite)
-        assert(floor:isAttachedAnimSprite(sprite), "baseline decay sprite was not attached")
-        U.TYL_RecordEdit(x, y, z)
-    end
-    NativeSync.sprite(floor)
+    Grime.apply(square, x, y, z)
 end
 
 -- Each stage is a synchronous unit. BPLib resumes at the next boundary on a later update.
 local decayStages = {
-    {"vehicles", TYL_ProcessSquareNature, "vehicle"},
+    false, -- Keep slot A for saves written when the abandoned-vehicle stage existed.
     {"animals", TYL_ProcessSquareNature, "animal"},
     {"clusters", TYL_ProcessSquareNature, "clusters"},
     {"ground cover", TYL_ProcessSquareNature, "cover"},
@@ -1193,17 +1146,48 @@ local decayStages = {
     {"baseline", TYL_ApplyBaselineDecay},
 }
 
-function M.TYL_DecayStep(square, cfg, state)
+local function TYL_FinishDecay(square, state, tracing)
+    Progress.finish(square)
+    if tracing then state.markedComplete = true end
+    TYL_C.stats.tiles = TYL_C.stats.tiles + 1
+    return true
+end
+
+function M.TYL_HasCompletedWork(square, cfg)
+    return RoadWear.needsWork(square, cfg)
+end
+
+function M.TYL_DecayStep(square, cfg, state, overBudget)
     if isClient() then return true end
     local x, y, z = state.x, state.y, state.z
     local stamp = Progress.read(square)
     local tracing = TYL_C.decayStageEdits
-    if stamp == Progress.COMPLETE then
+    if stamp == Progress.COMPLETE and not state.roadWear and not M.TYL_HasCompletedWork(square, cfg) then
         if tracing then state.alreadyComplete = true end
         return true
     end
 
-    -- Old completed squares only need the baseline. Preserve existing stage numbers.
+    -- "~" resumes at the baseline. "!" and "K" can run road wear without replaying earlier stages.
+    if stamp == Progress.COMPLETE or Progress.lastStage(stamp) == #decayStages then
+        local result = RoadWear.step(square, cfg, state, overBudget)
+        if result == "unloaded" or state.unloaded then
+            state.unloaded = true
+            return true
+        end
+        if tracing then
+            state.stageName, state.stageResult = "road wear", result
+            state.roadDeferred = result == "deferred"
+        end
+        if result ~= "finished" then return result == "deferred" end
+
+        if stamp ~= Progress.COMPLETE then
+            return TYL_FinishDecay(square, state, tracing)
+        elseif tracing then
+            state.roadMigrated = true
+        end
+        return true
+    end
+
     local step = stamp == Progress.LEGACY_COMPLETE and #decayStages or Progress.lastStage(stamp) + 1
     if step > #decayStages then step = 1 end
     if decayStages[step] == false then step = step + 1 end
@@ -1211,6 +1195,8 @@ function M.TYL_DecayStep(square, cfg, state)
     local disabled = (stage[1] == "barricades" and (not cfg.optimization.barricades or cfg.viewpointCompatibility))
         or (stage[1] == "overgrowth" and (not cfg.optimization.overgrowth or cfg.viewpointCompatibility))
     local succeeded = disabled or TYL_RunStage(stage[1], stage[2], square, cfg, x, y, z, stage[3])
+    if state.unloaded then return true end
+    state.stageFailed = not succeeded
     TYL_C.stats.drained = TYL_C.stats.drained + 1
     if tracing then
         state.stageName = stage[1]
@@ -1219,10 +1205,9 @@ function M.TYL_DecayStep(square, cfg, state)
 
     if step == #decayStages then
         if not succeeded then return true end
-        Progress.finish(square)
-        if tracing then state.markedComplete = true end
-        TYL_C.stats.tiles = TYL_C.stats.tiles + 1
-        return true
+        if not RoadWear.needsWork(square, cfg) then return TYL_FinishDecay(square, state, tracing) end
+        Progress.writeStage(square, step)
+        return false
     end
 
     -- A failed stage may already have applied edits. Resume at the next stage.

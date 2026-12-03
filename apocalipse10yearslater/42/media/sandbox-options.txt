@@ -44,7 +44,7 @@ option TYL.surfaceCracks
 {
     type = enum,
     numValues = 5,
-    default = 1,
+    default = 2,
     page = TYL,
     translation = TYL_surfaceCracks,
     valueTranslation = TYL_surfaceCracks_Values,
@@ -103,7 +103,7 @@ option TYL.vinePreset
 option TYL.performancePreset
 {
     type = enum,
-    numValues = 4,
+    numValues = 8,
     default = 2,
     page = TYL,
     translation = TYL_performancePreset,
@@ -133,7 +133,7 @@ option TYL.bushesPercentage
     type = integer,
     min = 0,
     max = 100,
-    default = 7,
+    default = 10,
     page = TYLVegetation,
     translation = TYL_bushesPercentage,
 }
@@ -301,7 +301,7 @@ option TYL.bushesPercentageOnRoad
     type = integer,
     min = 0,
     max = 100,
-    default = 1,
+    default = 2,
     page = TYLUrban,
     translation = TYL_bushesPercentageOnRoad,
 }
@@ -339,7 +339,7 @@ option TYL.roadCrackOverlayPercentage
     type = integer,
     min = 0,
     max = 100,
-    default = 0,
+    default = 22,
     page = TYLUrban,
     translation = TYL_roadCrackOverlayPercentage,
 }
@@ -349,7 +349,7 @@ option TYL.dirtCrackOverlayPercentage
     type = integer,
     min = 0,
     max = 100,
-    default = 0,
+    default = 15,
     page = TYLUrban,
     translation = TYL_dirtCrackOverlayPercentage,
 }
@@ -417,7 +417,7 @@ option TYL.trashPercentage
     type = integer,
     min = 0,
     max = 100,
-    default = 1,
+    default = 3,
     page = TYLUrban,
     translation = TYL_trashPercentage,
 }
@@ -427,7 +427,7 @@ option TYL.trashNearObjectsPercentage
     type = integer,
     min = 0,
     max = 100,
-    default = 3,
+    default = 7,
     page = TYLUrban,
     translation = TYL_trashNearObjectsPercentage,
 }
@@ -437,7 +437,7 @@ option TYL.trashOnRoadPercentage
     type = integer,
     min = 0,
     max = 100,
-    default = 1,
+    default = 3,
     page = TYLUrban,
     translation = TYL_trashOnRoadPercentage,
 }
@@ -447,7 +447,7 @@ option TYL.trashPercentageInterior
     type = integer,
     min = 0,
     max = 100,
-    default = 7,
+    default = 12,
     page = TYLUrban,
     translation = TYL_trashPercentageInterior,
 }
@@ -570,31 +570,11 @@ option TYL.overgrownFurniture
     valueTranslation = TYL_overgrownFurniture_Values,
 }
 
-option TYL.abandonedVehicles
-{
-    type = enum,
-    numValues = 5,
-    default = 2,
-    page = TYLUrban,
-    translation = TYL_abandonedVehicles,
-    valueTranslation = TYL_abandonedVehicles_Values,
-}
-
-option TYL.vehiclePercentage
-{
-    type = integer,
-    min = 0,
-    max = 5,
-    default = 1,
-    page = TYLUrban,
-    translation = TYL_vehiclePercentage,
-}
-
 option TYL.optimizationRadius
 {
     type = integer,
     min = 0,
-    max = 1000,
+    max = 50,
     default = 50,
     page = TYLPerformance,
     translation = TYL_optimizationRadius,
@@ -608,6 +588,14 @@ option TYL.verticalRadius
     default = 2,
     page = TYLPerformance,
     translation = TYL_verticalRadius,
+}
+
+option TYL.decayRequireHidden
+{
+    type = boolean,
+    default = false,
+    page = TYLPerformance,
+    translation = TYL_decayRequireHidden,
 }
 
 option TYL.perfLog

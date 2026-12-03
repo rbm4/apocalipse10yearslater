@@ -298,10 +298,15 @@ end
 
 local function TYL_RecordEdit(x, y, z)
     if isClient() then return end
-    local footprint = TYL_C.decayFootprint
-    if footprint then
+    local work = TYL_C.decayWork
+    if work then
         local key = x .. ":" .. y .. ":" .. z
-        if not footprint[key] then footprint[key] = {x = x, y = y, z = z} end
+        local edit = work.edited[key]
+        if not edit then
+            edit = {x = x, y = y, z = z}
+            work.edited[key] = edit
+        end
+        work.lastEdit = edit
         if TYL_C.decayStageEdits then TYL_C.decayStageEdits[key] = true end
     end
     if z ~= 0 then

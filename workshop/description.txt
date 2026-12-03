@@ -3,13 +3,14 @@
 A Project Zomboid Build 42 fork focused on gradual, server-authoritative world decay. Vegetation and wear build up over time around online players, with eligibility and line of sight checked before each job stage.
 
 [h2]One entry point for automatic decay[/h2]
-The server's OnTick handler rotates through online players. Every ten ticks it can queue one eligible loaded square. BPLib runs the decay stages across updates and yields between stages. Chunk streaming no longer launches generation or repair scans, and movement events no longer drive a separate queue.
+BPLib callbacks rotate through online players and seed 3-by-3 decay patches, preferring seeds within four squares of the player's last completed patch edit. A callback runs checkpoints until the patch finishes or the shared time budget expires. An unfinished patch resumes at the back of the queue so other patches and maintenance can advance. The server can run two patches at once, one per player. An unload aborts the remaining patch and triggers a fresh seed. Require Decay Outside Player View enables visibility checks and defaults to Off.
 
 [h2]What changed[/h2]
 [list]
 [*]Removed legacy chunk and square load hooks, broad chunk queues, and client-side overlay reconstruction and retries. Player commands and context actions remain available.
 [*]A one-byte tag on the square records progress and lets an interrupted job resume. The server tracks edited coordinates in memory while a job runs. Global ModData is reserved for the rare squares the engine omits from a chunk save.
-[*]Every eligible square gets a cosmetic floor grime overlay, alongside any other decay selected by the sandbox chances. Previously completed squares receive the overlay when selected again. The server uses the game's normal sprite update and chunk streaming paths.
+[*]Soft grime forms sparse patches on pavement and interior floors as new squares decay.
+[*]Road wear forms connected patches near shoulders and natural ground. A road job checks and updates neighbors across tick checkpoints, including previously completed squares. Each target keeps its decay progress and unrelated floor attachments.
 [/list]
 
 [h2]Credits[/h2]

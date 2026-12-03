@@ -717,37 +717,6 @@ local function TYL_VegetationPressure(square, px, py, pz)
     return weighted / 2
 end
 
-local function TYL_SquareHasCrackOverlay(square, px, py, pz)
-    if not square then
-        return false
-    end
-
-    local objects
-
-    if px then
-        objects = TYL_ObjListAt(square, px, py, pz)
-    else
-        objects = TYL_ObjList(square)
-    end
-    if objects._tylCrack ~= nil then
-        return objects._tylCrack
-    end
-
-    for i = 1, objects.n do
-        local obj = objects[i]
-        if obj then
-            local anim = obj:getAttachedAnimSprite()
-            if anim and anim:size() > 0 then
-                objects._tylCrack = true
-                return true
-            end
-        end
-    end
-
-    objects._tylCrack = false
-    return false
-end
-
 local function TYL_IsRoofSquare(square, px, py, pz)
     if not square then
         return false
@@ -1178,10 +1147,10 @@ M.TYL_IsObjectBlockingTree = TYL_IsObjectBlockingTree
 M.TYL_IsRoofSquare = TYL_IsRoofSquare
 M.TYL_IsUrbanObject = TYL_IsUrbanObject
 M.TYL_PatchNoise = TYL_PatchNoise
+M.TYL_PatchLattice = TYL_PatchLattice
 M.TYL_SpawnCluster = TYL_SpawnCluster
 M.TYL_SpreadMinDistance = TYL_SpreadMinDistance
 M.TYL_SquareHasBush = TYL_SquareHasBush
-M.TYL_SquareHasCrackOverlay = TYL_SquareHasCrackOverlay
 M.TYL_SquareHasGroundCover = TYL_SquareHasGroundCover
 M.TYL_SquareHasTree = TYL_SquareHasTree
 M.TYL_TreeShare = TYL_TreeShare

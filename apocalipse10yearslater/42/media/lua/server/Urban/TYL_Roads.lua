@@ -3,6 +3,7 @@ local Cfg = require("Core/TYL_Data")
 local U = require("Core/TYL_Utils")
 local Cluster = require("Vegetation/TYL_Cluster")
 local VB = require("Vegetation/TYL_VegetationBlend")
+local RoadWear = require("Urban/TYL_RoadWear")
 
 local TYL_Abs = U.TYL_Abs
 local TYL_B_OnVegetationChanged = VB.TYL_B_OnVegetationChanged
@@ -22,7 +23,6 @@ local TYL_PlaceObject = U.TYL_PlaceObject
 local TYL_Random = U.TYL_Random
 local TYL_RandomElement = U.TYL_RandomElement
 local TYL_SquareAt = U.TYL_SquareAt
-local TYL_SquareHasCrackOverlay = Cluster.TYL_SquareHasCrackOverlay
 local TYL_SquareHasGroundCover = Cluster.TYL_SquareHasGroundCover
 local TYL_TerrainAt = U.TYL_TerrainAt
 local TYL_ToNumber = U.TYL_ToNumber
@@ -98,7 +98,7 @@ local function TYL_SpawnRoadEdgeCluster(square, cfg, spriteList, basePercentage,
                 if falloff > 0 then
                     local crackBoost = 1
 
-                    if TYL_SquareHasCrackOverlay(targetSquare, tx, ty, z) then
+                    if RoadWear.hasCrackOverlay(targetSquare) then
                         crackBoost = 1.5
                     end
 

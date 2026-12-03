@@ -9,18 +9,48 @@ local U = require("Core/TYL_Utils")
 local Blend = require("Vegetation/TYL_VegetationBlend")
 
 local M = {}
-local jobs = BPLib.Jobs.forMod("apocalipse10yearslater")
-local DECAY_INTERVAL = 10
+local OWNER = "apocalipse10yearslater"
+local jobs = BPLib.Jobs.forMod(OWNER)
+local serviceNow = isServer() and GameTime and GameTime.getServerTimeMills or getTimestampMs
+local SERVICE_KEY = OWNER .. ".decay"
+local SEED_DELAY_MS = 800
+local IDLE_DELAY_MS = 1000
+local MAINTENANCE_DELAY_MS = 100
+local PRUNE_INTERVAL_MS = 30000
 local TRACE_INTERVAL_MS = 10000
 local CANDIDATE_PROBES = 16
-local DECAY_QUEUE_CAP = 2
+local EXHAUSTED_RECHECK_MS = 5000
+local PATCH_CAP = 2
 local MIN_PLAYER_DISTANCE = 12
 local SIGHT_RADIUS = 96
+local NEARBY_RADIUS = 4
+local PATCH_OFFSETS = {
+    {0, 0}, {0, -1}, {1, 0}, {0, 1}, {-1, 0},
+    {-1, -1}, {1, -1}, {1, 1}, {-1, 1},
+}
+local SEARCH_EDGES = {{-1, -1, 1, 0}, {1, -1, 0, 1}, {1, 1, -1, 0}, {-1, 1, 0, -1}}
 
-local decayTickets = {}
+local nearbyRings = {}
+for distance = 0, NEARBY_RADIUS do
+    local ring = {}
+    for dx = -distance, distance do
+        for dy = -distance, distance do
+            if math.max(math.abs(dx), math.abs(dy)) == distance then
+                ring[#ring + 1] = {dx, dy}
+            end
+        end
+    end
+    nearbyRings[distance + 1] = ring
+end
+
+local patches = {}
 local blendTicket
 local pruneRequested = false
 local playerCursor = 0
+local reseedPlayer
+local nextSeedAt = 0
+local nextPruneAt
+local clockStart
 local trace
 local nextTraceMs
 
@@ -32,14 +62,15 @@ local function inRange(box, x, y, z, cfg)
         and math.abs(z - math.floor(player:getZ())) <= cfg.verticalRadius
 end
 
-local function outsidePlayerView(x, y, z)
+local function outsidePlayerView(x, y, z, radius)
+    local minPlayerDistance = math.max(1, math.min(MIN_PLAYER_DISTANCE, math.floor(radius / 2)))
     for i = 1, C.boxCount do
         local player = C.boxList[i].player
         local px = math.floor(player:getX())
         local py = math.floor(player:getY())
         local pz = math.floor(player:getZ())
         local distance = math.max(math.abs(px - x), math.abs(py - y))
-        if distance < MIN_PLAYER_DISTANCE then return false, "near_player" end
+        if distance < minPlayerDistance then return false, "near_player" end
         if distance <= SIGHT_RADIUS then
             local result = LosUtil.lineClear(C.cell, px, py, pz, x, y, z, false)
             if tostring(result) ~= "Blocked" then return false, "in_player_view" end
@@ -73,15 +104,16 @@ local function flushTrace(now)
     local fields = {}
     for key, value in pairs(trace.counts) do fields[#fields + 1] = key .. "=" .. value end
     for name, stage in pairs(trace.stages) do
-        fields[#fields + 1] = string.format("stage.%s[finished=%d disabled=%d failed=%d editedSquares=%d maxMs=%.1f]",
-            name, stage.finished, stage.disabled, stage.failed, stage.edits, stage.maxMs)
+        fields[#fields + 1] = string.format(
+            "stage.%s[finished=%d disabled=%d failed=%d pending=%d deferred=%d editedSquares=%d maxMs=%.1f]",
+            name, stage.finished, stage.disabled, stage.failed, stage.pending, stage.deferred, stage.edits, stage.maxMs)
     end
     table.sort(fields)
     local pending = 0
-    for i = 1, #decayTickets do
-        if active(decayTickets[i].ticket) then pending = pending + 1 end
+    for i = 1, #patches do
+        if not patches[i].finished then pending = pending + 1 end
     end
-    fields[#fields + 1] = string.format("pending=%d maintenanceMaxMs=%.1f", pending, trace.maxMaintenanceMs)
+    fields[#fields + 1] = string.format("patchesPending=%d maintenanceMaxMs=%.1f", pending, trace.maxMaintenanceMs)
     if trace.lastComplete then fields[#fields + 1] = "lastComplete=" .. trace.lastComplete end
     if trace.slowestStage then fields[#fields + 1] = "slowestStage=" .. trace.slowestStage end
     print("[TYL decay] " .. table.concat(fields, " "))
@@ -99,7 +131,7 @@ local function recordStage(state, stageEdits, elapsedMs)
     if name then
         local stage = trace.stages[name]
         if not stage then
-            stage = {finished = 0, disabled = 0, failed = 0, edits = 0, maxMs = 0}
+            stage = {finished = 0, disabled = 0, failed = 0, pending = 0, deferred = 0, edits = 0, maxMs = 0}
             trace.stages[name] = stage
         end
         local edits = editedSquareCount(stageEdits)
@@ -126,137 +158,372 @@ local function finishJob(outcome)
     return true
 end
 
-local function decayStep(state, overBudget)
+local function rememberEdit(box, edit)
+    if not edit then return end
+    local focus = box.decayFocus
+    if focus and edit.x == focus.x and edit.y == focus.y and edit.z == focus.z then return end
+    box.decayFocus = {
+        x = edit.x, y = edit.y, z = edit.z, ring = 1, offset = 0,
+        rotation = math.floor(U.TYL_Hash2D(edit.x, edit.y, 613 + edit.z) * NEARBY_RADIUS * 8),
+    }
+end
+
+local function advanceNearby(box, focus, ring)
+    focus.offset = focus.offset + 1
+    if focus.offset == #ring then
+        focus.ring, focus.offset = focus.ring + 1, 0
+        if focus.ring > #nearbyRings then box.decayFocus = nil end
+    end
+end
+
+local function seedSearch(box, radius, minZ, maxZ, now)
+    local search = box.decaySearch
+    if search and search.x == box.px and search.y == box.py and search.z == box.playerZ
+        and search.radius == radius and search.minZ == minZ and search.maxZ == maxZ then
+        if not search.retryAt then return search end
+        if now < search.retryAt then return end
+    end
+
+    local floors = {}
+    if box.playerZ >= minZ and box.playerZ <= maxZ then floors[1] = box.playerZ end
+    for dz = 1, math.max(box.playerZ - minZ, maxZ - box.playerZ) do
+        local below, above = box.playerZ - dz, box.playerZ + dz
+        if below >= minZ and below <= maxZ then floors[#floors + 1] = below end
+        if above >= minZ and above <= maxZ then floors[#floors + 1] = above end
+    end
+    search = {
+        x = box.px, y = box.py, z = box.playerZ, radius = radius, minZ = minZ, maxZ = maxZ,
+        floors = floors, floor = 1, ring = 0, offset = 0,
+        rotation = math.floor(U.TYL_Hash2D(box.px, box.py, 619 + box.playerZ) * radius * 8),
+    }
+    box.decaySearch = search
+    return search
+end
+
+local function searchPosition(search)
+    local ring = search.ring
+    if ring == 0 then return search.x, search.y, search.floors[search.floor] end
+    local sideLength = 2 * ring
+    local offset = (search.offset + search.rotation) % (8 * ring)
+    local edge = SEARCH_EDGES[math.floor(offset / sideLength) + 1]
+    local step = offset % sideLength
+    return search.x + edge[1] * ring + edge[3] * step, search.y + edge[2] * ring + edge[4] * step,
+        search.floors[search.floor]
+end
+
+local function advanceSearch(search, now)
+    search.offset = search.offset + 1
+    if search.offset >= math.max(1, 8 * search.ring) then
+        search.ring, search.offset = search.ring + 1, 0
+        if search.ring > search.radius then
+            search.floor, search.ring = search.floor + 1, 0
+            if search.floor > #search.floors then
+                search.retryAt = now + EXHAUSTED_RECHECK_MS
+                countTrace("scheduleSleep.area_exhausted")
+            end
+        end
+    end
+end
+
+local function decayStep(patch, box, cfg, overBudget)
+    local state = patch.target
     if not state.started then
         state.started = true
         countTrace("jobsStarted")
     end
-    if isClient() then return finishJob("jobExit.client") end
-    if overBudget() then
-        countTrace("jobYield.budget")
-        return false
-    end
-
     local x, y, z = state.x, state.y, state.z
-    local box = playerBox(state.player)
-    if isServer() and getPlayerByOnlineID(state.player:getOnlineID()) ~= state.player then
-        return finishJob("jobExit.player_left")
-    end
-    local cfg = Data.TYL_GetConfig()
-    if not cfg then return finishJob("jobExit.no_config") end
-    if cfg._sbxPending then return finishJob("jobExit.sandbox_pending") end
-    if not box then return finishJob("jobExit.no_player_box") end
-    if not C.cell then return finishJob("jobExit.no_cell") end
+    local radius = math.floor(cfg.optimization.radius)
+    if not inRange(box, x, y, z, cfg) then return "out_of_range" end
     local square = C.cell:getGridSquare(x, y, z)
-    if not square then return finishJob("jobExit.square_unloaded") end
-    if not inRange(box, x, y, z, cfg) then return finishJob("jobExit.out_of_range") end
-    local outside, reason = outsidePlayerView(x, y, z)
-    if not outside then return finishJob("jobExit." .. reason) end
+    if not square then return "square_unloaded" end
+    if not square:getFloor() then return "no_floor" end
+    if Progress.read(square) == Progress.COMPLETE and not Rules.TYL_HasCompletedWork(square, cfg) and not state.roadWear then
+        return finishJob("jobExit.already_complete")
+    end
 
     local started = U.TYL_NowMs()
+    if cfg.decayRequireHidden then
+        local outside, reason = outsidePlayerView(x, y, z, radius)
+        if not outside then return reason end
+    end
     C.decayCanEdit = function(targetX, targetY, targetZ)
-        if targetX == x and targetY == y and targetZ == z then return true end
-        return outsidePlayerView(targetX, targetY, targetZ)
+        if state.unloaded then return false end
+        local live = C.cell:getGridSquare(targetX, targetY, targetZ)
+        if not live then
+            state.unloaded = true
+            return false
+        end
+        if targetX == x and targetY == y and targetZ == z then
+            if live ~= square then state.unloaded = true end
+            return not state.unloaded
+        end
+        if cfg.decayRequireHidden then
+            return outsidePlayerView(targetX, targetY, targetZ, radius)
+        end
+        return true
     end
     local stageEdits
     if trace then
         stageEdits = {}
         state.stageName, state.stageResult, state.markedComplete, state.alreadyComplete = nil, nil, nil, nil
+        state.roadDeferred, state.roadMigrated = nil, nil
     end
-    C.decayFootprint = state.edited
+    state.lastEdit = nil
+    state.unloaded, state.stageFailed = nil, nil
+    C.decayWork = state
     C.decayStageEdits = stageEdits
-    local ok, finished = pcall(NativeSync.batch, Rules.TYL_DecayStep, square, cfg, state)
+    local ok, finished = pcall(NativeSync.batch, Rules.TYL_DecayStep, square, cfg, state, overBudget)
     C.decayStageEdits = nil
-    C.decayFootprint = nil
+    C.decayWork = nil
     C.decayCanEdit = nil
     U.TYL_ClearTickCaches()
 
     C.lastGenMs = U.TYL_NowMs() - started
+    patch.lastEdit = state.lastEdit or patch.lastEdit
     if stageEdits then recordStage(state, stageEdits, C.lastGenMs) end
+    if state.unloaded or C.cell:getGridSquare(x, y, z) ~= square then return "square_unloaded" end
     if not ok then
         countTrace("jobExit.error")
-        error(finished, 0)
+        print("TYL: decay checkpoint failed: " .. tostring(finished))
+        return "mutation_failed"
     end
+    if state.stageFailed then return "mutation_failed" end
     if not finished then
-        countTrace("jobYield.stage_checkpoint")
+        countTrace("checkpointsAdvanced")
         return false
     end
     if stageEdits then
         if state.markedComplete then return finishJob("jobsCompleted") end
         if state.alreadyComplete then return finishJob("jobExit.already_complete") end
+        if state.roadDeferred then return finishJob("jobExit.road_wear_deferred") end
+        if state.roadMigrated then return finishJob("jobsRoadWearUpdated") end
         return finishJob("jobExit.stage_failed")
     end
     return true
 end
 
-local function scheduleDecay(cfg)
+local function targetReserved(x, y, z)
+    for i = 1, #patches do
+        local target = patches[i].target
+        if target and target.x == x and target.y == y and target.z == z then return true end
+    end
+    return false
+end
+
+local function finishPatch(patch, box, outcome)
+    patch.finished, patch.target = true, nil
+    if box then
+        rememberEdit(box, patch.lastEdit)
+        if outcome == "patchesCompleted" then box.failedDecaySeed = nil end
+    end
+    return finishJob(outcome)
+end
+
+local function rollNewSeed(patch, box, reason)
+    box.decayFocus = nil
+    if box.decaySearch and box.decaySearch.retryAt then box.decaySearch = nil end
+    box.failedDecaySeed = {x = patch.x, y = patch.y, z = patch.z, retryAt = serviceNow() + 4 * SEED_DELAY_MS}
+    reseedPlayer = patch.player
+    nextSeedAt = 0
+    return finishPatch(patch, nil, "patchExit." .. reason)
+end
+
+local runPatch
+local function enqueuePatch(patch)
+    local ticket, rejected = jobs.start(runPatch, patch)
+    patch.ticket = ticket
+    if not ticket then
+        countTrace("scheduleSkip.bplib_" .. string.gsub(rejected or "rejected", " ", "_"))
+    end
+    return ticket ~= nil
+end
+
+runPatch = function(patch, overBudget)
+    local box = playerBox(patch.player)
+    if isClient() or not box or (isServer() and getPlayerByOnlineID(patch.player:getOnlineID()) ~= patch.player) then
+        return finishPatch(patch, nil, "patchExit.player_left")
+    end
+    local cfg = Data.TYL_GetConfig()
+    if not C.cell or not cfg or cfg._sbxPending or cfg.optimization.radius < 1 then
+        return finishPatch(patch, box, "patchExit.unavailable")
+    end
+
+    while not overBudget() do
+        if not patch.target then
+            local target = patch.targets[patch.next]
+            if targetReserved(target.x, target.y, target.z) then
+                countTrace("patchSkip.already_queued")
+            else
+                patch.target = target
+                target.edited = {}
+            end
+        end
+        if patch.target then
+            patch.target.ticket = patch.ticket
+            local result = decayStep(patch, box, cfg, overBudget)
+            if type(result) == "string" then return rollNewSeed(patch, box, result) end
+            if result then patch.target = nil end
+        end
+        if not patch.target then
+            patch.next = patch.next + 1
+            if patch.next > #patch.targets then return finishPatch(patch, box, "patchesCompleted") end
+        end
+    end
+
+    countTrace("jobYield.budget")
+    -- A pending Jobs.start step holds the head of its BPLib lane. Finish this ticket
+    -- and append the continuation so other patches and maintenance can make progress.
+    enqueuePatch(patch)
+    return true
+end
+
+local function servicePatches()
+    for i = #patches, 1, -1 do
+        local patch = patches[i]
+        if not patch.finished then
+            local box = playerBox(patch.player)
+            if not box then
+                if active(patch.ticket) then BPLib.Jobs.cancel(patch.ticket) end
+                finishPatch(patch, nil, "patchExit.player_left")
+            elseif patch.ticket and not active(patch.ticket) then
+                rollNewSeed(patch, box, patch.ticket.status)
+            end
+        end
+        if patch.finished then
+            table.remove(patches, i)
+        elseif not patch.ticket then
+            enqueuePatch(patch)
+        end
+    end
+end
+
+local function queueCandidate(cfg, box, x, y, z, nearby, radius, now)
+    local failed = box.failedDecaySeed
+    if failed and x == failed.x and y == failed.y and z == failed.z and now < failed.retryAt then
+        countTrace("probeSkip.failed_seed")
+        return false
+    end
+    local square = C.cell:getGridSquare(x, y, z)
+    if not square then
+        countTrace("probeSkip.square_unloaded")
+        return false
+    end
+    if not square:getFloor() then
+        countTrace("probeSkip.no_floor")
+        return false
+    end
+    local stamp = Progress.read(square)
+    if stamp == Progress.COMPLETE and not Rules.TYL_HasCompletedWork(square, cfg) then
+        countTrace("probeSkip.already_complete")
+        return false
+    end
+    if targetReserved(x, y, z) then
+        countTrace("probeSkip.already_queued")
+        return false
+    end
+    if cfg.decayRequireHidden then
+        local outside, reason = outsidePlayerView(x, y, z, radius)
+        if not outside then
+            countTrace("probeSkip." .. reason)
+            return false
+        end
+    end
+
+    local seed = {x = x, y = y, z = z, edited = {}}
+    local targets = {seed}
+    for i = 2, #PATCH_OFFSETS do
+        local offset = PATCH_OFFSETS[i]
+        local nx, ny = x + offset[1], y + offset[2]
+        if inRange(box, nx, ny, z, cfg) then
+            local neighbor = C.cell:getGridSquare(nx, ny, z)
+            if not neighbor then
+                countTrace("probeSkip.patch_unloaded")
+                return false
+            end
+            if neighbor:getFloor() and (Progress.read(neighbor) ~= Progress.COMPLETE
+                or Rules.TYL_HasCompletedWork(neighbor, cfg)) then
+                targets[#targets + 1] = {x = nx, y = ny, z = z}
+            end
+        end
+    end
+    local patch = {x = x, y = y, z = z, player = box.player, next = 1, target = seed, targets = targets}
+    if not enqueuePatch(patch) then return "rejected" end
+    patches[#patches + 1] = patch
+    countTrace("patchesQueued")
+    countTrace(nearby and "patchesQueuedNearEdit" or "patchesQueuedFromPlayer")
+    if stamp then countTrace("patchesQueuedWithProgress") end
+    return true
+end
+
+local function hasPatch(player)
+    for i = 1, #patches do
+        if patches[i].player == player then return true end
+    end
+    return false
+end
+
+local function scheduleDecay(cfg, now)
     if C.boxCount == 0 then
         playerCursor = 0
         countTrace("scheduleSkip.no_players")
         return
     end
-    for i = #decayTickets, 1, -1 do
-        local ticket = decayTickets[i].ticket
-        if not active(ticket) then
-            if ticket.status == "cancelled" then countTrace("jobExit.cancelled") end
-            table.remove(decayTickets, i)
-        end
-    end
-    if #decayTickets >= DECAY_QUEUE_CAP then
-        countTrace("scheduleSkip.decay_queue_full")
+    if #patches >= PATCH_CAP then
+        countTrace("scheduleSkip.patch_queue_full")
         return
     end
-    playerCursor = playerCursor % C.boxCount + 1
 
-    local box = C.boxList[playerCursor]
+    local box = reseedPlayer and playerBox(reseedPlayer)
+    reseedPlayer = nil
+    if not box or hasPatch(box.player) then
+        for _ = 1, C.boxCount do
+            playerCursor = playerCursor % C.boxCount + 1
+            local candidate = C.boxList[playerCursor]
+            if not hasPatch(candidate.player) then box = candidate; break end
+        end
+    end
+    if not box or hasPatch(box.player) then
+        countTrace("scheduleSkip.players_have_patches")
+        return
+    end
     local radius = math.floor(cfg.optimization.radius)
     local minZ = math.max(Data.TYL_DATA.MIN_Z, box.playerZ - cfg.verticalRadius)
     local maxZ = math.min(Data.TYL_DATA.MAX_Z, box.playerZ + cfg.verticalRadius)
-    if radius < MIN_PLAYER_DISTANCE or minZ > maxZ then
+    if radius < 1 or minZ > maxZ then
         countTrace("scheduleSkip.empty_range")
         return
     end
 
     for _ = 1, CANDIDATE_PROBES do
-        local x = box.px + ZombRand(-radius, radius + 1)
-        local y = box.py + ZombRand(-radius, radius + 1)
-        local z = ZombRand(minZ, maxZ + 1)
-        local square = C.cell:getGridSquare(x, y, z)
-        local stamp = square and Progress.read(square)
-        if not square then
-            countTrace("probeSkip.square_unloaded")
-        elseif stamp == Progress.COMPLETE then
-            countTrace("probeSkip.already_complete")
-        elseif not square:getFloor() then
-            countTrace("probeSkip.no_floor")
-        else
-            local pending = false
-            for i = 1, #decayTickets do
-                local state = decayTickets[i]
-                if state.x == x and state.y == y and state.z == z then pending = true; break end
-            end
-            if pending then
-                countTrace("probeSkip.already_queued")
+        if BPLib.Jobs.checkpoint() then
+            countTrace("scheduleYield.seed_budget")
+            return
+        end
+        local focus = box.decayFocus
+        if focus then
+            local ring = nearbyRings[focus.ring]
+            local offset = ring[(focus.offset + focus.rotation) % #ring + 1]
+            local x, y, z = focus.x + offset[1], focus.y + offset[2], focus.z
+            local result
+            if z >= minZ and z <= maxZ and inRange(box, x, y, z, cfg) then
+                result = queueCandidate(cfg, box, x, y, z, true, radius, now)
             else
-                local outside, reason = outsidePlayerView(x, y, z)
-                if outside then
-                    local state = {x = x, y = y, z = z, player = box.player, edited = {}}
-                    local ticket, rejected = jobs.start(decayStep, state)
-                    if not ticket then
-                        countTrace("scheduleSkip.bplib_" .. string.gsub(rejected or "rejected", " ", "_"))
-                        return
-                    end
-                    state.ticket = ticket
-                    decayTickets[#decayTickets + 1] = state
-                    countTrace("jobsQueued")
-                    if stamp then countTrace("jobsQueuedWithProgress") end
-                    return
-                end
-                countTrace("probeSkip." .. reason)
+                countTrace("probeSkip.local_out_of_range")
             end
+            if result == "rejected" then return end
+            advanceNearby(box, focus, ring)
+            if result then return end
+        else
+            local search = seedSearch(box, radius, minZ, maxZ, now)
+            if not search then return end
+            local x, y, z = searchPosition(search)
+            local result = queueCandidate(cfg, box, x, y, z, false, radius, now)
+            if result == "rejected" then return end
+            advanceSearch(search, now)
+            if result or search.retryAt then return end
         end
     end
-    countTrace("scheduleSkip.no_eligible_square")
+    countTrace(box.decayFocus and "scheduleYield.near_edit_scan" or "scheduleYield.seed_scan")
 end
 
 local function maintainWorld()
@@ -264,11 +531,17 @@ local function maintainWorld()
     if C.boxCount == 0 then countTrace("maintenanceExit.no_players"); return end
     local cfg = Data.TYL_GetConfig()
     if not cfg then countTrace("maintenanceExit.no_config"); return end
+    local radius = math.floor(cfg.optimization.radius)
+    if radius < 1 or cfg._sbxPending then return end
     if not C.cell then countTrace("maintenanceExit.no_cell"); return end
     local started = trace and U.TYL_NowMs()
     local prune = pruneRequested
     pruneRequested = false
-    C.decayCanEdit = outsidePlayerView
+    if cfg.decayRequireHidden then
+        C.decayCanEdit = function(x, y, z)
+            return outsidePlayerView(x, y, z, radius)
+        end
+    end
     local ok, err = pcall(NativeSync.batch, function()
         if Blend.TYL_B_HasQueued() then Blend.TYL_B_DrainTick(cfg, 1, false, 0) end
         if prune and cfg.blendEnabled then Blend.TYL_B_PruneDeferred(true) end
@@ -281,44 +554,63 @@ local function maintainWorld()
     if not ok then error(err, 0) end
 end
 
-function M.TYL_Tick()
-    if isClient() then return end
-
-    C.tick = C.tick + 1
+local function serviceDecay()
+    local now = serviceNow()
+    clockStart = clockStart or now
+    C.tick = math.max(C.tick, math.floor((now - clockStart) / MAINTENANCE_DELAY_MS))
     C.cell = C.apiCell()
-    if C.cell and C.gmdReady and C.tick % DECAY_INTERVAL == 0 then
-        MP.TYL_UpdatePlayerBoxes()
-        local cfg = Data.TYL_GetConfig()
-        if cfg and cfg.perfLog then
-            if not trace then
-                trace = newTrace()
-                nextTraceMs = getTimestampMs() + TRACE_INTERVAL_MS
-            end
-        elseif cfg then
-            trace = nil
+    if not C.cell or not C.gmdReady then return IDLE_DELAY_MS end
+
+    MP.TYL_UpdatePlayerBoxes()
+    local cfg = Data.TYL_GetConfig()
+    if cfg and cfg.perfLog then
+        if not trace then
+            trace = newTrace()
+            nextTraceMs = now + TRACE_INTERVAL_MS
         end
-        if not cfg then
-            countTrace("scheduleSkip.no_config")
-        elseif cfg._sbxPending then
-            countTrace("scheduleSkip.sandbox_pending")
-        else
-            scheduleDecay(cfg)
-        end
+    elseif cfg then
+        trace = nil
+    end
+    servicePatches()
+    if trace then flushTrace(now) end
+    if not cfg or cfg._sbxPending or cfg.optimization.radius < 1 or C.boxCount == 0 then
+        nextSeedAt = 0
+        return IDLE_DELAY_MS
     end
 
-    if C.cell and C.gmdReady and C.boxCount > 0 then
-        if C.tick % 300 == 0 then pruneRequested = true end
-        if not active(blendTicket) and (pruneRequested or Blend.TYL_B_HasQueued() or (C.holdN or 0) > 0) then
-            local reason
-            blendTicket, reason = jobs.defer(maintainWorld)
-            if blendTicket then
-                countTrace("maintenanceQueued")
-            else
-                countTrace("maintenanceExit.bplib_" .. string.gsub(reason or "rejected", " ", "_"))
-            end
+    if now >= nextSeedAt then
+        scheduleDecay(cfg, now)
+        nextSeedAt = now + SEED_DELAY_MS
+    end
+    nextPruneAt = nextPruneAt or now + PRUNE_INTERVAL_MS
+    if now >= nextPruneAt then
+        pruneRequested = true
+        nextPruneAt = now + PRUNE_INTERVAL_MS
+    end
+    local needsMaintenance = pruneRequested or Blend.TYL_B_HasQueued() or (C.holdN or 0) > 0
+    if needsMaintenance and not active(blendTicket) then
+        local reason
+        blendTicket, reason = jobs.defer(maintainWorld)
+        if blendTicket then
+            countTrace("maintenanceQueued")
+        else
+            countTrace("maintenanceExit.bplib_" .. string.gsub(reason or "rejected", " ", "_"))
         end
     end
-    if trace then flushTrace(getTimestampMs()) end
+    return (needsMaintenance or #patches > 0) and MAINTENANCE_DELAY_MS or SEED_DELAY_MS
+end
+
+local function serviceCallback()
+    local ok, delay = pcall(serviceDecay)
+    if not ok then
+        print("TYL: decay service failed: " .. tostring(delay))
+        delay = IDLE_DELAY_MS
+    end
+    BPLib.Coalesce.latest(SERVICE_KEY, serviceCallback, delay, OWNER)
+end
+
+function M.TYL_WakeDecay()
+    if not isClient() then BPLib.Coalesce.latest(SERVICE_KEY, serviceCallback, 0, OWNER) end
 end
 
 function TYL_Stats()

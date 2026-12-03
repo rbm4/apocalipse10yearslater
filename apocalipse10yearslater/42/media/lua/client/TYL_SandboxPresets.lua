@@ -1,11 +1,12 @@
 pcall(require, "OptionScreens/SandboxOptions")
 pcall(require, "OptionScreens/ServerSettingsScreen")
+local DecayPresets = require("TYL_DecayPresets")
 
 local GROUPS = {
     { key = "TYL.indoorOvergrowth", custom = 5, fields = { "TYL.interiorBlendSpread", "TYL.bushesIndoor", "TYL.overgrowthOpeningBonusPercentage", "TYL.overgrowthOpeningRadius", "TYL.interiorSpreadDistance", "TYL.interiorSpreadChance", "TYL.interiorPatchSize", "TYL.interiorClumping" },
       levels = { { 0, false, 0, 4, 4, 40, 4, 60 }, { 1, false, 12, 4, 3, 24, 4, 60 }, { 1, false, 27, 4, 3, 24, 4, 60 }, { 2, true, 42, 6, 4, 30, 4, 60 } } },
     { key = "TYL.vegetationPreset", custom = 4, fields = { "TYL.treePercentage", "TYL.bushesPercentage", "TYL.grassPercentage", "TYL.floorleavesPercentage", "TYL.customGrassPercentage" },
-      levels = { { 1, 4, 15, 3, 2 }, { 2, 7, 30, 9, 4 }, { 5, 11, 45, 15, 6 } } },
+      levels = DecayPresets.vegetation.levels, previous = DecayPresets.vegetation.previous },
     { key = "TYL.blendPreset", custom = 4, fields = { "TYL.blendWildness", "TYL.noiseSizePercentage" },
       levels = { { 1, 20 }, { 1, 20 }, { 2, 20 } } },
     { key = "TYL.reclamationPreset", custom = 5, fields = { "TYL.blendAbandonment" },
@@ -13,21 +14,19 @@ local GROUPS = {
     { key = "TYL.vinePreset", custom = 4, fields = { "TYL.vinePercentage" },
       levels = { { 35 }, { 55 }, { 75 } } },
     { key = "TYL.roadOvergrowth", custom = 5, fields = { "TYL.treePercentageOnRoad", "TYL.bushesPercentageOnRoad", "TYL.grassPercentageOnRoad", "TYL.floorleavesPercentageOnRoad", "TYL.customGrassPercentageOnRoad", "TYL.enableRoadGrowth", "TYL.roadClusterDropoffPercentage" },
-      levels = { { 0, 0, 0, 0, 0, false, 60.0 }, { 0, 0, 30, 3, 0, true, 45.0 }, { 0, 1, 60, 7, 0, true, 60.0 }, { 1, 2, 70, 15, 3, true, 70.0 } } },
+      levels = DecayPresets.road.levels, previous = DecayPresets.road.previous },
     { key = "TYL.surfaceCracks", custom = 5, fields = { "TYL.roadCrackOverlayPercentage", "TYL.dirtCrackOverlayPercentage" },
-      levels = { { 0, 0 }, { 15, 10 }, { 30, 25 }, { 50, 40 } } },
+      levels = DecayPresets.cracks.levels, previous = DecayPresets.cracks.previous },
     { key = "TYL.buildingDamage", custom = 5, fields = { "TYL.ruinedWindowPercentage", "TYL.ruinedDoorPercentage", "TYL.roofPercentage", "TYL.fencePercentage", "TYL.damagedObjectsPercentage" },
       levels = { { 0, 0, 0, 0, 0 }, { 15, 10, 0, 20, 0 }, { 35, 30, 5, 45, 3 }, { 60, 55, 20, 75, 12 } } },
     { key = "TYL.trashLevel", custom = 5, fields = { "TYL.trashPercentage", "TYL.trashNearObjectsPercentage", "TYL.trashOnRoadPercentage", "TYL.trashPercentageInterior" },
-      levels = { { 0, 0, 0, 0 }, { 1, 4, 1, 9 }, { 1, 3, 1, 7 }, { 1, 4, 1, 6 } } },
+      levels = DecayPresets.trash.levels, previous = DecayPresets.trash.previous },
     { key = "TYL.barricadedHouses", custom = 5, fields = { "TYL.barricadePercentage", "TYL.barricadedHousePercentage", "TYL.barricadeOpeningPercentage" },
       levels = { { 60, 20, 100 }, { 30, 10, 15 }, { 60, 20, 25 }, { 80, 30, 35 } } },
-    { key = "TYL.abandonedVehicles", custom = 5, fields = { "TYL.vehiclePercentage" },
-      levels = { { 0 }, { 1 }, { 3 }, { 5 } } },
     { key = "TYL.animalLevel", custom = 4, fields = { "TYL.animalsPercentage" },
       levels = { { 5 }, { 1 }, { 2 } } },
     { key = "TYL.performancePreset", custom = 4, fields = { "TYL.optimizationRadius" },
-      levels = { { 40 }, { 50 }, { 80 } } },
+      levels = { { 40 }, { 50 }, { 50 }, [5] = { 10 }, [6] = { 20 }, [7] = { 30 }, [8] = { 0 } } },
 }
 local DOUBLE = { ["TYL.roadClusterDropoffPercentage"] = true }
 
@@ -86,6 +85,14 @@ local function fill(controls, key, lv)
     end
 end
 
+local function matches(controls, fields, values)
+    for i = 1, #fields do
+        local control = controls[fields[i]]
+        if control and not same(read(control), values[i]) then return false end
+    end
+    return true
+end
+
 local function check(controls)
     if not controls then
         return
@@ -94,13 +101,12 @@ local function check(controls)
         local g = GROUPS[gi]
         local combo = controls[g.key]
         local L = combo and g.levels[combo.selected]
-        if L then
-            for i = 1, #g.fields do
-                local c = controls[g.fields[i]]
-                if c and not same(read(c), L[i]) then
-                    combo.selected = g.custom
-                    break
-                end
+        if L and not matches(controls, g.fields, L) then
+            local previous = g.previous and g.previous[combo.selected]
+            if previous and matches(controls, g.fields, previous) then
+                fill(controls, g.key, combo.selected)
+            else
+                combo.selected = g.custom
             end
         end
     end
