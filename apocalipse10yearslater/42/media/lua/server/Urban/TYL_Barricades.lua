@@ -1,6 +1,7 @@
 local TYL_C = require("Core/TYL_Cache")
 local Cfg = require("Core/TYL_Data")
 local NativeSync = require("Core/TYL_NativeSync")
+local SurvivorBuildings = require("Core/TYL_SurvivorBuildings")
 local U = require("Core/TYL_Utils")
 local Cluster = require("Vegetation/TYL_Cluster")
 
@@ -908,10 +909,6 @@ local function TYL_ProcessSquareBarricades(square, cfg, px, py, pz)
 
     local percentage = TYL_ToNumber(cfg.barricadedHousePercentage) or 0
 
-    if percentage <= 0 then
-        return
-    end
-
     local pool = TYL_BarGetPool()
 
     if #pool == 0 then
@@ -947,12 +944,12 @@ local function TYL_ProcessSquareBarricades(square, cfg, px, py, pz)
     local cell = TYL_C.cell or TYL_C.apiCell()
 
     local building = TYL_BarBuildingAt(square, x, y, z)
-
-    if building and building.getId then
-        local bid = building:getId()
-
-        if TYL_Hash2D(bid, bid * 31, 911) * 100 >= percentage then
-            return
+    local definition = square:getBuildingDef() or (building and building:getDef())
+    if not SurvivorBuildings.isSurvivor(definition) then
+        if percentage <= 0 then return end
+        if building and building.getId then
+            local bid = building:getId()
+            if TYL_Hash2D(bid, bid * 31, 911) * 100 >= percentage then return end
         end
     end
 

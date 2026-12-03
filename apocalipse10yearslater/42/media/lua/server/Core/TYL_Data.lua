@@ -131,7 +131,6 @@ TYL_DATA.barricades = {
 
 }
 
-TYL_DATA.VERTICAL_RADIUS = 2
 
 TYL_DATA.road = {
     "blends_street_01_0",
@@ -903,7 +902,6 @@ local function legacyOptions(sandbox, optimization)
         floorleavesPercentage = TYL_GetSandboxValue(sandbox, "TYL.floorleavesPercentage", 9),
         customGrassPercentage = TYL_GetSandboxValue(sandbox, "TYL.customGrassPercentage", 4),
 
-        verticalRadius = TYL_GetSandboxValue(sandbox, "TYL.verticalRadius", TYL_DATA.VERTICAL_RADIUS),
 
         overgrowthOpeningRadius = TYL_GetSandboxValue(sandbox, "TYL.overgrowthOpeningRadius", 4),
 
@@ -911,6 +909,7 @@ local function legacyOptions(sandbox, optimization)
         wallPercentage = TYL_GetSandboxValue(sandbox, "TYL.wallPercentage", 3),
 
         barricadePercentage = TYL_GetSandboxValue(sandbox, "TYL.barricadePercentage", 60),
+        survivorBuildingPercentage = TYL_GetSandboxValue(sandbox, "TYL.survivorBuildingPercentage", 5),
         barricadedHousePercentage = TYL_GetSandboxValue(sandbox, "TYL.barricadedHousePercentage", 20),
         barricadeOpeningPercentage = TYL_GetSandboxValue(sandbox, "TYL.barricadeOpeningPercentage", 100),
 
@@ -1407,8 +1406,8 @@ local function TYL_GetConfig()
     cfg.roadClusterDropoffPercentage = clamp(cfg.roadClusterDropoffPercentage, 0, 100, 60)
     cfg.noiseSizePercentage = clamp(cfg.noiseSizePercentage, 1, 100, 20)
     cfg.noiseStyle = clamp(cfg.noiseStyle, 1, 4, 2)
-    cfg.verticalRadius = clamp(cfg.verticalRadius, 0, 8, TYL_DATA.VERTICAL_RADIUS)
     cfg.barricadedHousePercentage = clamp(cfg.barricadedHousePercentage, 0, 100, 25)
+    cfg.survivorBuildingPercentage = clamp(cfg.survivorBuildingPercentage, 0, 100, 5)
     cfg.barricadeOpeningPercentage = clamp(cfg.barricadeOpeningPercentage, 0, 100, 100)
     cfg.interiorClumping = clamp(cfg.interiorClumping, 0, 100, 60)
     cfg.interiorSpreadDistance = clamp(cfg.interiorSpreadDistance, 1, 8, 4)

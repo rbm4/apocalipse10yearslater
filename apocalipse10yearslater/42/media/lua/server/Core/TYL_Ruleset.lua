@@ -135,7 +135,7 @@ for i = 1, #FEATURES do
 end
 
 local EXTRA_NUM = { "overgrowthOpeningBonusPercentage", "overgrowthOpeningRadius",
-    "roadClusterDropoffPercentage", "noiseSizePercentage", "noiseStyle", "verticalRadius" }
+    "roadClusterDropoffPercentage", "noiseSizePercentage", "noiseStyle" }
 local EXTRA_BOOL = { "bushesIndoor", "grassOverlayMode", "blendEnabled" }
 local EXTRA_OPT = { "vineNeighbor" }
 
@@ -1192,8 +1192,8 @@ function M.TYL_DecayStep(square, cfg, state, overBudget)
         end
         if tracing then
             state.stageName, state.stageResult = "road wear", result
-            state.roadDeferred = result == "deferred"
         end
+        state.roadDeferred = result == "deferred"
         if result ~= "finished" then return result == "deferred" end
 
         if stamp ~= Progress.COMPLETE then

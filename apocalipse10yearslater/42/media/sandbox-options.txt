@@ -462,6 +462,16 @@ option TYL.barricadePercentage
     translation = TYL_barricadePercentage,
 }
 
+option TYL.survivorBuildingPercentage
+{
+    type = integer,
+    min = 0,
+    max = 100,
+    default = 5,
+    page = TYLUrban,
+    translation = TYL_survivorBuildingPercentage,
+}
+
 option TYL.barricadedHousePercentage
 {
     type = integer,
@@ -578,16 +588,6 @@ option TYL.optimizationRadius
     default = 50,
     page = TYLPerformance,
     translation = TYL_optimizationRadius,
-}
-
-option TYL.verticalRadius
-{
-    type = integer,
-    min = 0,
-    max = 10,
-    default = 2,
-    page = TYLPerformance,
-    translation = TYL_verticalRadius,
 }
 
 option TYL.decayOnChunkLoad

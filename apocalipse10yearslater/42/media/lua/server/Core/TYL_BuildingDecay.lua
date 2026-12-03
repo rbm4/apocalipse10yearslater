@@ -1,0 +1,137 @@
+local C = require("Core/TYL_Cache")
+local Data = require("Core/TYL_Data")
+local Rules = require("Core/TYL_Ruleset")
+local SurvivorBuildings = require("Core/TYL_SurvivorBuildings")
+
+local M = {}
+local MAX_QUEUED = 4
+local RECENT_CAPACITY = 128
+local RETRY_MS = 10000
+local COMPLETE_MS = 60000
+local CHUNK_WIDTH = 8
+
+-- Building-specific rules can use state.building and state.survivor.
+local function decayBuildingSquare(square, cfg, state, overBudget)
+    return Rules.TYL_DecayStep(square, cfg, state, overBudget)
+end
+
+function M.new(jobs, now, count, decaySquare)
+    local queued, recent, recentOrder = {}, {}, {}
+    local recentSlot = 0
+
+    local function finish(job, partial)
+        recentSlot = recentSlot % RECENT_CAPACITY + 1
+        local evicted = recentOrder[recentSlot]
+        if evicted and recent[evicted.id] == evicted then recent[evicted.id] = nil end
+        local entry = {id = job.id, untilMs = now() + (partial and RETRY_MS or COMPLETE_MS)}
+        recentOrder[recentSlot], recent[job.id] = entry, entry
+        queued[job.id] = nil
+        count(partial and "buildingPassesPartial" or "buildingPassesComplete")
+        return true
+    end
+
+    local function run(job, overBudget)
+        if SurvivorBuildings.isClaimed(job.building) then
+            queued[job.id] = nil
+            count("buildingJobsStoppedSafehouse")
+            return true
+        end
+        local cfg = Data.TYL_GetConfig()
+        if not C.cell or not cfg or cfg._sbxPending or cfg.optimization.radius < 1 then
+            return finish(job, true)
+        end
+
+        local rooms = job.building:getRooms()
+        local loadedChunks = {}
+        while not overBudget() do
+            if job.room >= rooms:size() then return finish(job, job.partial) end
+            local room = rooms:get(job.room)
+            local z = room:getZ()
+            local rects = room:getRects()
+            if z <= 0 or z > Data.TYL_DATA.MAX_Z or job.rect >= rects:size() then
+                job.room, job.rect = job.room + 1, 0
+            else
+                if not job.bounds then
+                    local rect = rects:get(job.rect)
+                    job.bounds = {x = rect:getX(), x2 = rect:getX2(), y2 = rect:getY2()}
+                    job.x, job.y = job.bounds.x, rect:getY()
+                end
+                local bounds = job.bounds
+                if job.y >= bounds.y2 or bounds.x >= bounds.x2 then
+                    job.bounds, job.rect = nil, job.rect + 1
+                else
+                    local chunkX = job.x - job.x % CHUNK_WIDTH
+                    local chunkY = job.y - job.y % CHUNK_WIDTH
+                    local key = chunkX .. ":" .. chunkY
+                    local loaded = loadedChunks[key]
+                    if loaded == nil then
+                        loaded = C.cell:getChunkForGridSquare(chunkX, chunkY, 0) ~= nil
+                        loadedChunks[key] = loaded
+                    end
+                    local state = job.target
+                    if not loaded then
+                        job.partial, job.target = true, nil
+                        job.x = chunkX + CHUNK_WIDTH
+                    else
+                        if not state then
+                            state = {x = job.x, y = job.y, z = z, building = job.building,
+                                survivor = job.survivor, edited = {}, ticket = job.ticket}
+                            job.target = state
+                        end
+                        local done = decaySquare(state, cfg, overBudget, decayBuildingSquare, job.building)
+                        if done then
+                            if done == "square_unloaded" or done == "near_player" or done == "in_player_view"
+                                or done == "mutation_failed" or state.roadDeferred then
+                                job.partial = true
+                            end
+                            if state.markedComplete then count("buildingTilesComplete") end
+                            job.target = nil
+                            job.x = job.x + 1
+                        end
+                    end
+                    if job.x >= bounds.x2 then job.x, job.y = bounds.x, job.y + 1 end
+                end
+            end
+        end
+        return false
+    end
+
+    local function discover(square, cfg)
+        local building = square:getBuildingDef()
+        if not building then return end
+        if SurvivorBuildings.isClaimed(building) then
+            count("buildingDiscoveriesSkippedSafehouse")
+            return
+        end
+        local survivor, rolled = SurvivorBuildings.classify(building, cfg.survivorBuildingPercentage)
+        if rolled then
+            count("survivorBuildingsRolled")
+            if survivor then count("survivorBuildingsMarked") end
+        end
+        if building:getMaxLevel() <= 0 then return end
+        local id = building:getIDString()
+        local last = recent[id]
+        if last and last.untilMs > now() then return end
+
+        local pending = 0
+        for key, job in pairs(queued) do
+            local status = job.ticket.status
+            if status == "pending" or status == "running" then
+                pending = pending + 1
+            else
+                queued[key] = nil
+            end
+        end
+        if queued[id] or pending >= MAX_QUEUED then return end
+        local job = {id = id, building = building, survivor = survivor, room = 0, rect = 0}
+        local ticket = jobs.start(run, job)
+        if ticket then
+            job.ticket, queued[id] = ticket, job
+            count("buildingsQueued")
+        end
+    end
+
+    return {discover = discover}
+end
+
+return M
