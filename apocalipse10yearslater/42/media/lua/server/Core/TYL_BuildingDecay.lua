@@ -19,11 +19,43 @@ local function decayBuildingSquare(square, cfg, state, overBudget)
     return Rules.TYL_DecayStep(square, cfg, state, overBudget)
 end
 
+function M.definitionAt(square)
+    local building = square:getBuildingDef()
+    if building then return building, "live_room" end
+
+    local world = getWorld()
+    local grid = world and world:getMetaGrid()
+    if not grid then return nil, "map_unavailable" end
+    local room = grid:getRoomAt(square:getX(), square:getY(), square:getZ())
+    if not room then return nil, "no_room" end
+    building = room:getBuilding()
+    if not building then return nil, "room_without_building" end
+    return building, "map_room", room
+end
+
 function M.new(owner, now, count, decaySquare)
     local jobs = BPLib.Jobs.forMod(owner)
     local progressOwner = owner .. ".progress"
     local queued, recent, recentOrder = {}, {}, {}
     local recentSlot = 0
+    local skipLogs, skipOrder = {}, {}
+    local skipSlot = 0
+
+    local function logSkip(cfg, id, square, reason)
+        if not cfg.decayDebug.buildings then return end
+        local key = id .. ":" .. reason
+        local time = now()
+        if skipLogs[key] and skipLogs[key] > time then return end
+        if not skipLogs[key] then
+            skipSlot = skipSlot % RECENT_CAPACITY + 1
+            local evicted = skipOrder[skipSlot]
+            if evicted then skipLogs[evicted] = nil end
+            skipOrder[skipSlot] = key
+        end
+        skipLogs[key] = time + RETRY_MS
+        print(string.format("TYL: building %s skipped at %d,%d,%d reason=%s",
+            id, square:getX(), square:getY(), square:getZ(), reason))
+    end
     local publication, publishProgress
 
     local function scheduleProgress(cfg)
@@ -62,24 +94,35 @@ function M.new(owner, now, count, decaySquare)
         recentOrder[recentSlot], recent[job.id] = entry, entry
         queued[job.id] = nil
         count(partial and "buildingPassesPartial" or "buildingPassesComplete")
-        if cfg and cfg.perfLog then
+        if cfg and cfg.decayDebug.buildings then
             local story = job.encounter and job.encounter.story.id or "-"
-            print(string.format("TYL: building %s %s ticket=%d survivor=%s story=%s tiles=%d storyTiles=%d unloadedSpans=%d deferredTiles=%d",
+            local decisions = {}
+            for reason, amount in pairs(job.decisions) do decisions[#decisions + 1] = reason .. "=" .. amount end
+            table.sort(decisions)
+            print(string.format("TYL: building %s %s ticket=%d survivor=%s story=%s tiles=%d storyTiles=%d unloadedSpans=%d deferredTiles=%d%s",
                 job.id, partial and "will retry" or "finished", job.ticket.sequence, tostring(job.survivor),
-                story, job.tiles, job.storyTiles, job.unloadedSpans, job.deferredTiles))
+                story, job.tiles, job.storyTiles, job.unloadedSpans, job.deferredTiles,
+                #decisions > 0 and (" decisions=" .. table.concat(decisions, ",")) or ""))
         end
         return true
     end
 
     local function run(job, overBudget)
+        local cfg = Data.TYL_GetConfig()
         if SurvivorBuildings.isClaimed(job.building) then
             queued[job.id] = nil
             count("buildingJobsStoppedSafehouse")
+            if cfg and cfg.decayDebug.buildings then
+                print(string.format("TYL: building %s stopped ticket=%d reason=safehouse", job.id, job.ticket.sequence))
+            end
             return true
         end
-        local cfg = Data.TYL_GetConfig()
         if not C.cell or not cfg or cfg._sbxPending or cfg.optimization.radius < 1 then
-            return finish(job, true)
+            if cfg and cfg.decayDebug.buildings then
+                print(string.format("TYL: building %s deferred ticket=%d reason=decay_unavailable",
+                    job.id, job.ticket.sequence))
+            end
+            return finish(job, true, cfg)
         end
 
         job.started = true
@@ -89,6 +132,11 @@ function M.new(owner, now, count, decaySquare)
         local loadedChunks = {}
         while not overBudget() do
             if job.room >= rooms:size() then
+                if job.house and not job.housePartial then
+                    job.house.done = true
+                    job.house.lootDone = true
+                    job.house.squares = nil
+                end
                 if encounter and not job.storyPartial then
                     encounter.record.done = true
                     encounter.record.completedSquares = nil
@@ -103,7 +151,7 @@ function M.new(owner, now, count, decaySquare)
                 job.storyArea = not scope or scope[room:getIDString()]
                 job.storyRoom = job.storyArea and StoryCatalog.matchesRoom(encounter.story, room)
             end
-            if job.rect >= rects:size() or (job.scopeOnly and not job.storyArea) then
+            if job.rect >= rects:size() then
                 job.room, job.rect = job.room + 1, 0
             else
                 if not job.bounds then
@@ -127,34 +175,54 @@ function M.new(owner, now, count, decaySquare)
                     if not loaded then
                         job.partial, job.target = true, nil
                         if job.storyArea then job.storyPartial = true end
+                        if job.house then job.housePartial = true end
                         job.unloadedSpans = job.unloadedSpans + 1
                         job.x = chunkX + CHUNK_WIDTH
                     else
                         if not state then
                             state = {x = job.x, y = job.y, z = z, building = job.building,
                                 survivor = job.survivor, edited = {}, ticket = job.ticket,
-                                encounter = encounter, storyRoom = job.storyRoom}
+                                encounter = encounter, storyRoom = job.storyRoom, definitionAt = M.definitionAt,
+                                house = job.house, houseLootOnly = job.houseLootOnly, roomName = room:getName()}
                             job.target = state
                         end
-                        local rule = state.storyPhase and Stories.step or decayBuildingSquare
-                        local done = decaySquare(state, cfg, overBudget, rule, job.building)
+                        local rule = state.housePhase and Stories.houseStep
+                            or (state.storyPhase and Stories.step or decayBuildingSquare)
+                        local done, reason = decaySquare(state, cfg, overBudget, rule, job.building)
                         if done then
-                            if done == "square_unloaded" or done == "near_player"
-                                or done == "mutation_failed" or state.roadDeferred then
+                            local decision = reason or (done ~= true and done) or (state.roadDeferred and "road_deferred")
+                            if cfg.decayDebug.buildings and decision then
+                                job.decisions[decision] = (job.decisions[decision] or 0) + 1
+                            end
+                            local deferred = done == "square_unloaded" or done == "near_player"
+                                or done == "mutation_failed" or state.roadDeferred or state.snapshotDeferred
+                            if deferred then
                                 job.partial = true
                                 if job.storyArea then job.storyPartial = true end
+                                if job.house and not state.storyPhase then job.housePartial = true end
                                 job.deferredTiles = job.deferredTiles + 1
                             end
-                            if state.markedComplete and not state.storyPhase then
+                            local key = state.x .. ":" .. state.y .. ":" .. state.z
+                            if state.housePhase then
+                                state.housePhase = nil
+                                if done == true and not deferred then job.house.squares[key] = true end
+                            elseif state.storyPhase then
+                                if done == true then job.storyTiles = job.storyTiles + 1 end
+                            elseif state.markedComplete then
                                 job.tiles = job.tiles + 1
                                 count("buildingTilesComplete")
-                            elseif state.storyPhase and done == true then
-                                job.storyTiles = job.storyTiles + 1
                             end
-                            if done == true and job.storyArea and not state.storyPhase
-                                and not Stories.squareComplete(encounter.record, state) then
-                                state.storyPhase = true
-                            else
+                            local nextPhase = false
+                            if done == true and not deferred and not state.storyPhase then
+                                if job.house and not job.house.squares[key] then
+                                    state.housePhase = true
+                                    nextPhase = true
+                                elseif job.storyArea and not Stories.squareComplete(encounter.record, state) then
+                                    state.storyPhase = true
+                                    nextPhase = true
+                                end
+                            end
+                            if not nextPhase then
                                 job.target = nil
                                 job.x = job.x + 1
                             end
@@ -168,24 +236,30 @@ function M.new(owner, now, count, decaySquare)
         return false
     end
 
-    local function discover(square, cfg)
-        local building = square:getBuildingDef()
+    local function discover(square, cfg, adminProbe)
+        local building, source = M.definitionAt(square)
+        local id = building and building:getIDString()
+        if adminProbe and cfg.decayDebug.buildings then
+            print(string.format("[TYL building probe] square=%d,%d,%d source=%s building=%s",
+                square:getX(), square:getY(), square:getZ(), source, id or "-"))
+        end
         if not building then return end
         if SurvivorBuildings.isClaimed(building) then
             count("buildingDiscoveriesSkippedSafehouse")
-            return
+            logSkip(cfg, id, square, "safehouse")
+            return true, true
         end
-        local survivor, rolled, pool = SurvivorBuildings.classify(
-            building, cfg.survivorBuildingPercentage, cfg.survivorBuildingInterval, cfg.perfLog)
+        local survivor, rolled, pool, classification = SurvivorBuildings.classify(
+            building, cfg.survivorBuildingPercentage, cfg.survivorBuildingInterval, cfg.decayDebug.buildings)
         if rolled then
             count("survivorBuildingsRolled")
             if survivor then count("survivorBuildingsMarked") end
         end
-        local groundOnly = building:getMaxLevel() <= 0 and building:getMinLevel() >= 0
-        if groundOnly and not survivor then return end
-        local id = building:getIDString()
         local last = recent[id]
-        if last and last.untilMs > now() then return end
+        if last and last.untilMs > now() then
+            logSkip(cfg, id, square, "recent_pass")
+            return true, survivor
+        end
 
         local pending = 0
         for key, job in pairs(queued) do
@@ -196,34 +270,54 @@ function M.new(owner, now, count, decaySquare)
                 queued[key] = nil
             end
         end
-        if queued[id] or pending >= MAX_QUEUED then return end
+        if queued[id] or pending >= MAX_QUEUED then
+            logSkip(cfg, id, square, queued[id] and "already_queued" or "building_queue_full")
+            return true, survivor
+        end
         local job = {id = id, building = building, survivor = survivor, room = 0, rect = 0,
-            tiles = 0, storyTiles = 0, unloadedSpans = 0, deferredTiles = 0}
+            tiles = 0, storyTiles = 0, unloadedSpans = 0, deferredTiles = 0, decisions = {}}
+        local storyStatus = "none"
         if survivor then
             local record, story, rolledStory, roll, weight = Stories.getOrRoll(building, id, pool)
             if rolledStory then
                 count("survivorStoryRolled." .. story.id)
-                if cfg.perfLog then
+                if cfg.decayDebug.buildings then
                     print(string.format("TYL: building %s story=%s roll=%d/%d", id, story.id, roll, weight))
+                end
+            end
+            if record then
+                record.house = record.house or {goal = ZombRand(1, 4), added = 0, squares = {}}
+                local house = record.house
+                if not house.done or (not house.lootDone and house.added < house.goal) then
+                    house.squares = house.squares or {}
+                    job.house = house
+                    -- Older passes skipped looted containers. Apply only the remaining bonus.
+                    job.houseLootOnly = house.done
                 end
             end
             if story and not record.done then
                 job.encounter = {record = record, story = story, spawnFailed = {}}
-                job.scopeOnly = groundOnly and record.scope ~= nil
-            elseif groundOnly then
-                return
+                storyStatus = story.id
+            elseif story then
+                storyStatus = "completed"
+            else
+                storyStatus = "unavailable"
             end
         end
-        local ticket = jobs.start(run, job)
+        local ticket, reason = jobs.start(run, job)
         if ticket then
             job.ticket, queued[id] = ticket, job
             count("buildingsQueued")
-            if cfg.perfLog then
-                print(string.format("TYL: building %s queued ticket=%d at %d,%d,%d survivor=%s",
-                    id, ticket.sequence, square:getX(), square:getY(), square:getZ(), tostring(survivor)))
-                scheduleProgress(cfg)
+            if cfg.decayDebug.buildings then
+                print(string.format("TYL: building %s queued ticket=%d at %d,%d,%d survivor=%s classification=%s story=%s",
+                    id, ticket.sequence, square:getX(), square:getY(), square:getZ(), tostring(survivor),
+                    classification, storyStatus))
             end
+            scheduleProgress(cfg)
+        else
+            logSkip(cfg, id, square, reason or "scheduler_rejected")
         end
+        return true, survivor
     end
 
     return {discover = discover}

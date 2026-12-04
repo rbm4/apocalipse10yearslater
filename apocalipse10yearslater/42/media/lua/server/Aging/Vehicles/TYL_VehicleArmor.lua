@@ -1,3 +1,5 @@
+local Debug = require("Aging/TYL_AgingDebug")
+
 local M = {}
 
 -- DAMN's generic coverage map is loaded on clients. Use these part IDs on dedicated servers.
@@ -67,7 +69,7 @@ local function destroy(vehicle, armor)
     vehicle:transmitPartItem(part)
 end
 
-function M.scan(vehicle)
+function M.scan(vehicle, logTarget)
     if not ATATuning2 and not ATATuning and not DAMN then return end
 
     local damnMap = DAMN and DAMN.ArmorProtection and DAMN.ArmorProtection.map
@@ -82,6 +84,8 @@ function M.scan(vehicle)
                 armor.installed[part:getId()] = entry
                 if part:getCondition() <= 0 then
                     destroy(vehicle, entry)
+                    Debug.log("vehicle aging", logTarget, "broken_armor_removed",
+                        logTarget and "armor=" .. part:getId())
                 else
                     for _, id in ipairs(targets) do
                         local target = id ~= part:getId() and (not tuning or id ~= "Engine")
@@ -100,22 +104,25 @@ function M.scan(vehicle)
     return armor
 end
 
-local function wear(vehicle, armor, points)
+local function wear(vehicle, armor, points, logTarget)
     local part = armor.part
-    local condition = math.max(0, part:getCondition() - 2 * points)
+    local before = part:getCondition()
+    local condition = math.max(0, before - 2 * points)
     part:setCondition(condition)
     vehicle:transmitPartCondition(part)
     if condition == 0 then destroy(vehicle, armor) end
+    Debug.log("vehicle aging", logTarget, condition == 0 and "armor_destroyed" or "armor_worn",
+        logTarget and string.format("armor=%s condition=%d->%d", part:getId(), before, condition))
 end
 
-function M.applyWear(vehicle, armor, part, points)
+function M.applyWear(vehicle, armor, part, points, logTarget)
     if not armor then return false end
     local id = part:getId()
     local installed = armor.installed[id]
     if installed then
         -- Armor covering a working part gets its wear from that part's aging clock.
         if not installed.hasTarget and part:getInventoryItem() == installed.item then
-            wear(vehicle, installed, points)
+            wear(vehicle, installed, points, logTarget)
         end
         return true
     end
@@ -130,7 +137,7 @@ function M.applyWear(vehicle, armor, part, points)
             end
         end
         if best then
-            wear(vehicle, best, points)
+            wear(vehicle, best, points, logTarget)
             return true
         end
     end

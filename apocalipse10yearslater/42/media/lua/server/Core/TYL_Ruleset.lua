@@ -1000,6 +1000,13 @@ local function TYL_ProcessSquareNature(square, cfg, px, py, pz, part)
     end
 end
 
+local function protectBuildingOpening(obj, cfg)
+    local state = TYL_C.decayWork
+    if not state or not (state.survivor or state.protectExteriorOpening) then return false end
+    if not U.TYL_InstanceOf(obj, "IsoWindow") and not U.TYL_InstanceOf(obj, "IsoDoor") then return false end
+    return state.survivor or state.protectExteriorOpening(obj, cfg, state)
+end
+
 local function TYL_ProcessSquareDamagedObjects(square, cfg, px, py, pz)
     if not square or cfg.damagedObjectsPercentage <= 0 then
         return
@@ -1010,7 +1017,7 @@ local function TYL_ProcessSquareDamagedObjects(square, cfg, px, py, pz)
     for i = 1, objects.n do
         local obj = objects[i]
 
-        if obj then
+        if obj and not protectBuildingOpening(obj, cfg) then
             TYL_ProcessDamagedObject(square, obj, cfg)
         end
     end
@@ -1037,7 +1044,9 @@ local function TYL_ProcessSquareObjects(square, cfg, px, py, pz)
     if snapshot then
         for i = 1, objects.n do
             local obj = objects[i]
-            if obj and Interior.TYL_RequiresLiveObjectDecay(obj, cfg) then return "deferred" end
+            if obj and Interior.TYL_RequiresLiveObjectDecay(obj, cfg) and not protectBuildingOpening(obj, cfg) then
+                return "deferred"
+            end
         end
     end
 
@@ -1099,7 +1108,8 @@ local function TYL_ProcessSquareObjects(square, cfg, px, py, pz)
             end
 
             if not skipObject then
-                if not snapshot then
+                local protected = protectBuildingOpening(obj, cfg)
+                if not snapshot and not protected then
                     TYL_ProcessFenceDamage(square, obj, cfg, px, py, sqZ)
                     TYL_ProcessRuinedWindowDoor(square, obj, cfg, px, py, sqZ)
                     if cfg.optimization.barricades then
@@ -1107,7 +1117,7 @@ local function TYL_ProcessSquareObjects(square, cfg, px, py, pz)
                     end
                 end
 
-                if cfg.optimization.generic then
+                if cfg.optimization.generic and not protected then
                     TYL_ProcessGenericObject(square, obj, px, py, sqZ)
                 end
             end
@@ -1233,7 +1243,9 @@ function M.TYL_DecayStep(square, cfg, state, overBudget)
     if decayStages[step] == false then step = step + 1 end
     local stage = decayStages[step]
     local skipAnimals = stage[1] == "animals" and state.skipAnimalSpawns
-    local disabled = skipAnimals
+    local lighterDecay = state.survivor and TYL_C.decayWork == state
+        and U.TYL_Hash2D(x, y, 8783 + z * 131 + step * 17) >= 0.5
+    local disabled = skipAnimals or lighterDecay
         or (stage[1] == "barricades" and (not cfg.optimization.barricades or cfg.viewpointCompatibility))
         or (stage[1] == "overgrowth" and (not cfg.optimization.overgrowth or cfg.viewpointCompatibility))
     local succeeded, outcome = true, nil

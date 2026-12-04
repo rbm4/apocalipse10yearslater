@@ -19,7 +19,7 @@ Limits the onTick work to 20ms, and onChunkLoad work to 100ms.
 [*]Refactored the mod from the ground-up, removed 100% of the code that used to cause performance issues
 [*]The mod now scans for "seed" squares near players, on the server-side only, and mutates the area while syncing to the clients with engine-native method calls along the way. No custom command involved.
 [*]Refactored the mod's Scheduler to use "ApocalipseBR Best Practices library" which enables the progress from a job to be interrupted and resumed based on a time budget. Never again causing server and client side stalls or FPS issues.
-[*]Subscribe to "onChunkLoad" event hook and works until it reaches 100ms of decaying work done, at 100ms the decaying job yields, and the chunk loads. Each new Cell allows 100ms time budget for decaying work to happen. Decaying during ChunkLoad doesn't trigger sync, as the chunk is being loaded to be served to the players. Each cell contains 8x8 Chunks
+[*]Subscribe to "onChunkLoad" event hook and works until it reaches 100ms of decaying work done, at 100ms the decaying job yields, and the chunk loads. Each new Cell allows 100ms time budget for decaying work to happen. Decaying during ChunkLoad doesn't trigger sync, as the chunk is being loaded to the server to be served to the players. Mutations during this load don't need sync because they write directly into the bytes that reach the network transmission for that chunk.
 [*]During normal server runtime, through a series of callback patterns (not with constant onTick subscription), the mod select a "seed" square near a player and starts decaying its surroundings
 [*]It uses a smart algorithm that only looks for square seeds in Z=0. When it enconters a building, it queues a separate building work for that building.
 [*]OnTick work done inside the "best practices library" is limited to 20ms, when the decaying work reaches 20ms spent on a job inside a server tick, it yields at the next checkpoint and frees the server simulation to finish the next tick.
@@ -36,5 +36,17 @@ Limits the onTick work to 20ms, and onChunkLoad work to 100ms.
 [*]Native engine Sync
 [/list]
 
+Mod comes with most debug messages activated, you may disable them in the sandbox settings
+
+[h2]Multiplayer troubleshooting for skipped houses[/h2]
+
+If a house looks normal in-game but never gets building decay or a survivor story, check the server startup log. Look for [b]TYL map warning[/b] or [b]skipping non-existent map folder[/b]. In Build 42.23.0-RC2+, a missing map folder in the server's map list can also stop other maps from loading their room information. Players can still see the house, while the server has no room data for it. Server Room data is necessary for queing decaying jobs for buildings.
+
+[list]
+[*]Check that the map mod is installed and enabled. In the server settings, the [b]Mods=[/b] list uses mod IDs and the [b]Map=[/b] list uses the actual map folder names
+[*]Correct any outdated folder names, or remove entries for maps you no longer use. Restart the server and check the startup log again.
+[*]A [b]no_room[/b] entry on an outdoor tile is normal.
+[/list]
+
 [h2]Credits[/h2]
-[url=https://steamcommunity.com/workshop/filedetails/?id=2820757649]Dane created the original 10 Years Later[/url]. The [url=https://steamcommunity.com/workshop/filedetails/?id=3781486512]The Build 42 adaptation[/url] i thank to ejmilo, and 𝔞𝔤𝔞𝔩𝔢𝔞 as that work inspired me to do this version. Thanks to the contributors behind Simon MDs Tiles and the Community Tile Pack.
+[url=https://steamcommunity.com/workshop/filedetails/?id=2820757649]Dane created the original 10 Years Later[/url]. In regards to [url=https://steamcommunity.com/workshop/filedetails/?id=3781486512]The Build 42 adaptation[/url] i thank to ejmilo, and 𝔞𝔤𝔞𝔩𝔢𝔞 as that work inspired me to do this version. Thanks to the contributors behind Simon MDs Tiles and the Community Tile Pack. I do not own most of the work in this mod, but i own the work that made multiplayer viable, i hope yall enjoy it!

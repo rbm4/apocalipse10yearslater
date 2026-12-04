@@ -1382,6 +1382,19 @@ local function TYL_GetConfig()
     cfg.decayRequireDistance = requireDistance == true or requireDistance == "true" or requireDistance == 2
     local plRaw = TYL_GetSandboxValue(sandbox, "TYL.perfLog", true)
     cfg.perfLog = plRaw == true or plRaw == "true" or plRaw == 2
+    cfg.decayDebug = {}
+    for name, option in pairs({
+        buildings = "TYL.buildingDecayDebug",
+        vehicles = "TYL.vehicleAgingDebug",
+        containers = "TYL.containerAgingDebug",
+        ground = "TYL.groundItemAgingDebug",
+        generators = "TYL.generatorAgingDebug",
+    }) do
+        local value = TYL_GetSandboxValue(sandbox, option, true)
+        cfg.decayDebug[name] = value == true or value == "true" or value == 2
+    end
+    local squareDebug = TYL_GetSandboxValue(sandbox, "TYL.squareAgingDebug", false)
+    cfg.decayDebug.squares = squareDebug == true or squareDebug == "true" or squareDebug == 2
     cfg.bushesIndoor = cfg.bushesIndoor == true
         or cfg.bushesIndoor == 1
         or cfg.bushesIndoor == "true"

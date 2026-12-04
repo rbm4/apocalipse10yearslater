@@ -13,10 +13,10 @@ function M.elapsed(data, hour, multiplier)
     local last = data[HOUR_TAG]
     if not last or hour < last then
         data[HOUR_TAG] = hour
-        return 0
+        return 0, last and "clock_rebased" or "clock_initialized"
     end
     local elapsed = hour - last
-    if elapsed < HOURS_PER_DAY then return 0 end
+    if elapsed < HOURS_PER_DAY then return 0, "waiting_for_daily_interval" end
     data[HOUR_TAG] = hour
     return elapsed / HOURS_PER_DAY * multiplier
 end

@@ -29,11 +29,12 @@ function M.classify(building, chance, interval, trace)
     local id = building:getIDString()
     local rolls = ModData.get(DATA_KEY)
     local saved = rolls and rolls[id]
-    if saved == false or (saved == nil and chance <= 0 and interval <= 0) then return false, false end
+    if saved == false then return false, false, nil, "saved_miss" end
+    if saved == nil and chance <= 0 and interval <= 0 then return false, false, nil, "roll_disabled" end
 
     local pool = StoryCatalog.forBuilding(building)
-    if pool.weight == 0 then return false, false end
-    if saved then return true, false, pool end
+    if pool.weight == 0 then return false, false, nil, "no_eligible_story" end
+    if saved then return true, false, pool, "saved_survivor" end
 
     rolls = rolls or ModData.getOrCreate(DATA_KEY)
     local gap = (rolls.sinceSurvivor or 0) + 1
@@ -47,7 +48,7 @@ function M.classify(building, chance, interval, trace)
         print(string.format("TYL: building %s at %d,%d survivor=%s roll=%s chance=%g%% gap=%d interval=%d",
             id, building:getX(), building:getY(), tostring(survivor), result, chance, gap, interval))
     end
-    return survivor, true, survivor and pool or nil
+    return survivor, true, survivor and pool or nil, survivor and "roll_won" or "roll_missed"
 end
 
 return M

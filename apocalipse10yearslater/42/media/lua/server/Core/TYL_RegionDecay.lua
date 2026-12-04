@@ -116,7 +116,7 @@ local function noBudget()
     return false
 end
 
-local function decayChunk(chunk, x, y, cfg, allowsEdit, classifiedBuildings)
+local function decayChunk(chunk, x, y, cfg, allowsEdit)
     local complete = true
     for z = chunk:getMinLevel(), chunk:getMaxLevel() do
         for localY = 0, CHUNK_WIDTH - 1 do
@@ -124,7 +124,7 @@ local function decayChunk(chunk, x, y, cfg, allowsEdit, classifiedBuildings)
                 local square = chunk:getGridSquare(localX, localY, z)
                 if square and square:getFloor() then
                     local state = {x = x + localX, y = y + localY, z = z, edited = {},
-                        sweepAllowsEdit = allowsEdit, classifiedBuildings = classifiedBuildings, skipAnimalSpawns = true}
+                        sweepAllowsEdit = allowsEdit, skipAnimalSpawns = true}
                     local result
                     repeat
                         result = Scheduler.TYL_DecayRegionSquare(state, cfg, noBudget)
@@ -139,12 +139,11 @@ end
 
 local function decayCell(cell, cfg, work)
     local complete = true
-    local classifiedBuildings = {}
     for _, index in ipairs(work.chunks) do
         local x = work.x * CELL_WIDTH + (index % CHUNKS_PER_SIDE) * CHUNK_WIDTH
         local y = work.y * CELL_WIDTH + math.floor(index / CHUNKS_PER_SIDE) * CHUNK_WIDTH
         local chunk = cell:getChunkForGridSquare(x, y, 0)
-        if chunk and not decayChunk(chunk, x, y, cfg, work.allowsEdit, classifiedBuildings) then
+        if chunk and not decayChunk(chunk, x, y, cfg, work.allowsEdit) then
             complete = false
         end
     end

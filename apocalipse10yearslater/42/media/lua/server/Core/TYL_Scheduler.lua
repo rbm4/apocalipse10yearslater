@@ -2,7 +2,6 @@ local Admin = require("TYL_AdminDecay")
 local AgingJobs = require("Aging/TYL_AgingJobs")
 local NativeSync = require("Core/TYL_NativeSync")
 local BuildingDecay = require("Core/TYL_BuildingDecay")
-local SurvivorBuildings = require("Core/TYL_SurvivorBuildings")
 local BPLib = require("ApocalipseBR_BPLib")
 local C = require("Core/TYL_Cache")
 local Data = require("Core/TYL_Data")
@@ -106,8 +105,10 @@ end
 
 local function canAge(square, cfg)
     local x, y, z = square:getX(), square:getY(), square:getZ()
-    if C.cell:getGridSquare(x, y, z) ~= square or isNearPlayer(x, y, minimumPlayerDistance(cfg)) then return false end
-    return not isServer() or SafeHouse.getSafeHouse(square) == nil
+    if C.cell:getGridSquare(x, y, z) ~= square then return false, "square_unloaded" end
+    if isNearPlayer(x, y, minimumPlayerDistance(cfg)) then return false, "near_player" end
+    if isServer() and SafeHouse.getSafeHouse(square) then return false, "safehouse" end
+    return true
 end
 
 local discoverAging, revisitAging, resetAging = AgingJobs.new(
@@ -267,8 +268,18 @@ local function advanceSearchChunk(search, now)
     end
 end
 
+local buildings
+
+local function protectExteriorOpening(obj, cfg, state)
+    local opposite = obj:getOppositeSquare()
+    if not opposite then return true end
+    if state.sweepAllowsEdit then return BuildingDecay.definitionAt(opposite) ~= nil end
+    local owned, protect = buildings.discover(opposite, cfg)
+    return owned and protect
+end
+
 local function decaySquare(state, cfg, overBudget, ruleStep, building)
-    local storyPhase = state.storyPhase
+    local storyPhase = state.storyPhase or state.housePhase
     if not storyPhase and not state.sweepAllowsEdit and not state.started then
         state.started = true
         countTrace("jobsStarted")
@@ -280,28 +291,22 @@ local function decaySquare(state, cfg, overBudget, ruleStep, building)
     if not square then return "square_unloaded" end
     if not square:getFloor() then return "no_floor" end
     if area and SafeHouse.getSafeHouse(square) then return "safehouse" end
-    if building and square:getBuildingDef() ~= building then return "outside_building" end
+    if building then
+        if BuildingDecay.definitionAt(square) ~= building then return "outside_building" end
+    elseif state.sweepAllowsEdit then
+        if BuildingDecay.definitionAt(square) then return "building_owned" end
+    elseif buildings.discover(square, cfg, area ~= nil) then
+        if not area then discoverAging(square, cfg, z == 0) end
+        return "building_owned"
+    end
+    state.protectExteriorOpening = not building and protectExteriorOpening or nil
     if building and not state.agingDiscovered then
         discoverAging(square, cfg, false)
         state.agingDiscovered = true
     end
-    if state.classifiedBuildings and not state.checkedBuilding then
-        local definition = square:getBuildingDef()
-        if definition then
-            local id = definition:getIDString()
-            if not state.classifiedBuildings[id] then
-                if not SurvivorBuildings.isClaimed(definition) then
-                    SurvivorBuildings.classify(
-                        definition, cfg.survivorBuildingPercentage, cfg.survivorBuildingInterval, cfg.perfLog)
-                end
-                state.classifiedBuildings[id] = true
-            end
-        end
-        state.checkedBuilding = true
-    end
     if not storyPhase and not state.replayDecay and Progress.read(square) == Progress.COMPLETE
         and not Rules.TYL_HasCompletedWork(square, cfg) and not state.roadWear then
-        return finishJob("jobExit.already_complete")
+        return finishJob("jobExit.already_complete"), "already_complete"
     end
 
     local started = U.TYL_NowMs()
@@ -327,14 +332,14 @@ local function decaySquare(state, cfg, overBudget, ruleStep, building)
             if live ~= square then state.unloaded = true end
             return not state.unloaded
         end
-        if building then
-            local targetBuilding = live:getBuildingDef()
-            if targetBuilding ~= building then
-                -- An exterior board may attach to the other side of this opening.
-                local adjacentExterior = storyPhase and not targetBuilding and targetZ == z
-                    and math.abs(targetX - x) + math.abs(targetY - y) == 1
-                if not adjacentExterior or (isServer() and SafeHouse.getSafeHouse(live)) then return false end
-            end
+        local targetBuilding = BuildingDecay.definitionAt(live)
+        if not building then
+            if targetBuilding then return false end
+        elseif targetBuilding ~= building then
+            -- An exterior board may attach to the other side of this opening.
+            local adjacentExterior = storyPhase and not targetBuilding and targetZ == z
+                and math.abs(targetX - x) + math.abs(targetY - y) == 1
+            if not adjacentExterior or (isServer() and SafeHouse.getSafeHouse(live)) then return false end
         end
         return not isNearPlayer(targetX, targetY, distance)
     end
@@ -370,7 +375,7 @@ local function decaySquare(state, cfg, overBudget, ruleStep, building)
     end
     if stageEdits then
         if state.markedComplete then return finishJob("jobsCompleted") end
-        if state.alreadyComplete then return finishJob("jobExit.already_complete") end
+        if state.alreadyComplete then return finishJob("jobExit.already_complete"), "already_complete" end
         if state.roadDeferred then return finishJob("jobExit.road_wear_deferred") end
         if state.roadMigrated then return finishJob("jobsRoadWearUpdated") end
         if state.stageName == "graffiti" then return finishJob("jobsGraffitiChecked") end
@@ -379,7 +384,7 @@ local function decaySquare(state, cfg, overBudget, ruleStep, building)
     return true
 end
 
-local buildings = BuildingDecay.new(OWNER .. ".building", serviceNow, countTrace, decaySquare)
+buildings = BuildingDecay.new(OWNER .. ".building", serviceNow, countTrace, decaySquare)
 
 local function liveAdmin(player)
     return isServer() and Admin.isAdmin(player) and getPlayerByOnlineID(player:getOnlineID()) == player
@@ -397,25 +402,35 @@ local function runAdminDecay(patch, overBudget)
             local offset = PATCH_OFFSETS[patch.next]
             local x, y = patch.x + offset[1], patch.y + offset[2]
             local square = C.cell:getGridSquare(x, y, patch.z)
-            if square and square:getFloor() and not SafeHouse.getSafeHouse(square) then
-                buildings.discover(square, cfg)
+            local blocked
+            if not square then
+                blocked = "square_unloaded"
+            elseif not square:getFloor() then
+                blocked = "no_floor"
+            elseif SafeHouse.getSafeHouse(square) then
+                blocked = "safehouse"
+            end
+            if not blocked then
                 discoverAging(square, cfg, patch.z == 0)
                 local stamp = Progress.read(square)
                 local replay = stamp == Progress.COMPLETE or stamp == Progress.LEGACY_COMPLETE
                 state = {x = x, y = y, z = patch.z, edited = {}, adminArea = patch, ticket = patch.ticket,
                     replayDecay = replay, skipAnimalSpawns = replay}
                 patch.target = state
+            elseif cfg.decayDebug.buildings then
+                print(string.format("[TYL building probe] square=%d,%d,%d blocked=%s", x, y, patch.z, blocked))
             end
         end
         local result = state and decaySquare(state, cfg, overBudget, Rules.TYL_DecayStep)
         if result ~= false then
             if result == true then patch.completed = patch.completed + 1 end
+            if result == "building_owned" then patch.buildingTiles = patch.buildingTiles + 1 end
             patch.target, patch.next = nil, patch.next + 1
         end
     end
     if patch.next <= #PATCH_OFFSETS then return false end
-    print(string.format("TYL: admin decay at %d,%d,%d processed %d of %d squares",
-        patch.x, patch.y, patch.z, patch.completed, #PATCH_OFFSETS))
+    print(string.format("TYL: admin decay at %d,%d,%d processed %d of %d squares, handled by building decay=%d",
+        patch.x, patch.y, patch.z, patch.completed, #PATCH_OFFSETS, patch.buildingTiles))
     return finishJob("adminPatchesCompleted")
 end
 
@@ -434,7 +449,7 @@ function M.TYL_QueueAdminDecay(player, args)
     end
     if adminPatches[owner] or pending >= ADMIN_PATCH_CAP then return end
     C.cell = cell
-    local patch = {player = player, x = x, y = y, z = z, next = 1, completed = 0}
+    local patch = {player = player, x = x, y = y, z = z, next = 1, completed = 0, buildingTiles = 0}
     patch.ticket = adminJobs.start(runAdminDecay, patch)
     if patch.ticket then
         adminPatches[owner] = patch.ticket
@@ -455,7 +470,7 @@ end
 
 function M.TYL_DecayRegionSquare(state, cfg, overBudget)
     local result = decaySquare(state, cfg, overBudget, Rules.TYL_DecayStep)
-    if result == "no_floor" then return true end
+    if result == "no_floor" or result == "building_owned" then return true end
     if type(result) == "string" or state.roadDeferred or state.snapshotDeferred then return "retry" end
     return result
 end
@@ -471,8 +486,9 @@ local function decayLoadingChunk(chunk, cfg, overBudget, handledBySweep)
         end
     end
     C.decayCanEdit = function(x, y, z)
-        return z == 0 and C.decaySquareAt(x, y, z) ~= nil
-            and not isNearPlayer(x, y, distance)
+        if z ~= 0 then return false end
+        local square = C.decaySquareAt(x, y, z)
+        return square ~= nil and not BuildingDecay.definitionAt(square) and not isNearPlayer(x, y, distance)
     end
 
     for localY = 0, CHUNK_WIDTH - 1 do
@@ -485,13 +501,14 @@ local function decayLoadingChunk(chunk, cfg, overBudget, handledBySweep)
                     if handledBySweep(x, y) then return end
                     handledBySweep = nil
                 end
-                buildings.discover(square, cfg)
+                local buildingOwned = buildings.discover(square, cfg)
                 discoverAging(square, cfg, true)
                 originX, originY = x - localX, y - localY
-                if C.decayCanEdit(x, y, 0)
+                if not buildingOwned and not isNearPlayer(x, y, distance)
                     and (Progress.read(square) ~= Progress.COMPLETE or Rules.TYL_HasCompletedWork(square, cfg))
                 then
-                    local state = {x = x, y = y, z = 0, edited = {}}
+                    local state = {x = x, y = y, z = 0, edited = {},
+                        protectExteriorOpening = protectExteriorOpening}
                     C.decayWork = state
                     while not overBudget() do
                         local finished = Rules.TYL_DecayStep(square, cfg, state, overBudget)
@@ -611,7 +628,7 @@ runPatch = function(patch, overBudget)
             target.ticket = patch.ticket
             local result = decaySquare(target, cfg, overBudget, Rules.TYL_DecayStep)
             patch.lastEdit = target.lastEdit or patch.lastEdit
-            if result == "near_player" then
+            if result == "near_player" or result == "building_owned" then
                 countTrace("patchSkip." .. result)
             elseif type(result) == "string" then
                 return rollNewSeed(patch, box, result)
@@ -709,7 +726,11 @@ local function queueCandidate(cfg, box, x, y, z, nearby, exclusionDistance, now,
         countTrace("probeSkip.no_floor")
         return false
     end
-    buildings.discover(square, cfg)
+    if buildings.discover(square, cfg) then
+        discoverAging(square, cfg, true)
+        countTrace("probeSkip.building_owned")
+        return false
+    end
     local stamp = Progress.read(square)
     if stamp == Progress.COMPLETE and not Rules.TYL_HasCompletedWork(square, cfg) then
         local rates = cfg.aging
@@ -739,8 +760,10 @@ local function queueCandidate(cfg, box, x, y, z, nearby, exclusionDistance, now,
         local nx, ny = x + offset[1], y + offset[2]
         local neighbor = patchSquare(cfg, box, nx, ny, z, exclusionDistance)
         if neighbor then
+            local buildingOwned = buildings.discover(neighbor, cfg)
             discoverAging(neighbor, cfg, true)
-            if Progress.read(neighbor) ~= Progress.COMPLETE or Rules.TYL_HasCompletedWork(neighbor, cfg) then
+            if not buildingOwned and (Progress.read(neighbor) ~= Progress.COMPLETE
+                or Rules.TYL_HasCompletedWork(neighbor, cfg)) then
                 targets[#targets + 1] = {x = nx, y = ny, z = z}
             end
         end

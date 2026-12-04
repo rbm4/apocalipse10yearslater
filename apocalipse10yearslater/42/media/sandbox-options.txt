@@ -712,6 +712,54 @@ option TYL.perfLog
     translation = TYL_perfLog,
 }
 
+option TYL.buildingDecayDebug
+{
+    type = boolean,
+    default = true,
+    page = TYLPerformance,
+    translation = TYL_buildingDecayDebug,
+}
+
+option TYL.squareAgingDebug
+{
+    type = boolean,
+    default = false,
+    page = TYLPerformance,
+    translation = TYL_squareAgingDebug,
+}
+
+option TYL.vehicleAgingDebug
+{
+    type = boolean,
+    default = true,
+    page = TYLPerformance,
+    translation = TYL_vehicleAgingDebug,
+}
+
+option TYL.containerAgingDebug
+{
+    type = boolean,
+    default = true,
+    page = TYLPerformance,
+    translation = TYL_containerAgingDebug,
+}
+
+option TYL.groundItemAgingDebug
+{
+    type = boolean,
+    default = true,
+    page = TYLPerformance,
+    translation = TYL_groundItemAgingDebug,
+}
+
+option TYL.generatorAgingDebug
+{
+    type = boolean,
+    default = true,
+    page = TYLPerformance,
+    translation = TYL_generatorAgingDebug,
+}
+
 option TYL.enableTrees
 {
     type = enum,

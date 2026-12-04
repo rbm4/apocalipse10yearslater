@@ -1,11 +1,14 @@
 local C = require("Core/TYL_Cache")
 local Bar = require("Urban/TYL_Barricades")
 local Interior = require("Urban/TYL_Interior")
+local NativeSync = require("Core/TYL_NativeSync")
+local Loot = require("Urban/TYL_SurvivorLoot")
 local Catalog = require("Urban/TYL_SurvivorStoryCatalog")
 local U = require("Core/TYL_Utils")
 
 local M = {}
 local OPENING_TAG = "TYLStoryOpeningV1"
+local ZOMBIE_ATTEMPTS = 3
 
 function M.getOrRoll(building, buildingID, pool)
     local records = ModData.getOrCreate(Catalog.RECORDS_KEY)
@@ -51,18 +54,42 @@ local function placeOccupant(square, state, key)
     local encounter = state.encounter
     local story, record = encounter.story, encounter.record
     if record.spawnSquares[key] or not state.storyRoom then return end
+    if not square:isFree(true) or square:getDeadBody() then return end
 
     for i, entry in ipairs(story.entities) do
         local slot = tostring(i)
         local spawned = record.spawned[slot] or 0
-        if spawned < entry.count and not encounter.spawnFailed[slot] then
-            if not square:isFree(true) or square:getDeadBody() then return end
+        if entry.kind == "zombie" then
+            local trials = record.zombieTrials and record.zombieTrials[slot]
+            if spawned + (trials and trials.skipped or 0) < entry.count then
+                if not trials then
+                    record.zombieTrials = record.zombieTrials or {}
+                    trials = {failed = 0, skipped = 0, squares = {}}
+                    record.zombieTrials[slot] = trials
+                end
+                -- A resumed story can encounter the same tile again after a partial pass.
+                if trials.squares[key] then return end
+                if spawn(square, state, entry) then
+                    record.spawned[slot] = spawned + 1
+                    record.spawnSquares[key] = true
+                    trials.failed, trials.squares = 0, {}
+                else
+                    trials.failed = trials.failed + 1
+                    if trials.failed >= ZOMBIE_ATTEMPTS then
+                        trials.skipped = trials.skipped + 1
+                        trials.failed, trials.squares = 0, {}
+                    else
+                        trials.squares[key] = true
+                    end
+                end
+                return
+            end
+        elseif spawned < entry.count and not encounter.spawnFailed[slot] then
             if spawn(square, state, entry) then
                 record.spawned[slot] = spawned + 1
                 record.spawnSquares[key] = true
                 return
             end
-            -- A disabled population or a failed spawn should not be retried on every square.
             encounter.spawnFailed[slot] = true
         end
     end
@@ -95,36 +122,133 @@ local function addLoot(objects, record, loot)
     end
 end
 
-local function isScopeBoundary(opposite, building, scope)
-    local oppositeBuilding = opposite:getBuildingDef()
-    if oppositeBuilding ~= building then return not oppositeBuilding end
+local function isScopeBoundary(opposite, state)
+    local oppositeBuilding, _, mapRoom = state.definitionAt(opposite)
+    if oppositeBuilding ~= state.building then return not oppositeBuilding end
+    local scope = state.encounter.record.scope
     if not scope then return false end
-    local room = opposite:getRoomDef()
+    local room = mapRoom or opposite:getRoomDef()
     return not room or not scope[room:getIDString()]
 end
 
-local function reinforceOpening(square, objects, cfg, state, story)
+local function closeAndLock(obj, owner)
+    if obj:isDestroyed() then return end
+    local open = obj:IsOpen()
+    if not open and obj:isLocked() then return end
+    NativeSync.flushSquare(owner)
+    if open then
+        if U.TYL_InstanceOf(obj, "IsoWindow") then
+            obj:ToggleWindow(nil)
+        elseif IsoDoor.getDoubleDoorIndex(obj) < 0 and IsoDoor.getGarageDoorIndex(obj) < 0 then
+            obj:ToggleDoorSilent()
+        end
+    end
+    if not obj:IsOpen() then
+        obj:setIsLocked(true)
+        if open then owner:RecalcAllWithNeighbours(true) end
+        obj:sync()
+        U.TYL_MarkEditedAt(owner:getX(), owner:getY(), owner:getZ())
+    end
+end
+
+local function reinforceOpening(obj, owner, opposite, cfg, state, story)
+    if not opposite then return "square_unloaded" end
+    if not isScopeBoundary(opposite, state) or obj:isDestroyed() then return end
+    if isServer() and SafeHouse.getSafeHouse(opposite) then return end
+    if obj:hasModData() and obj:getModData()[OPENING_TAG] == story.id then return end
+    if not C.decayCanEdit(opposite:getX(), opposite:getY(), opposite:getZ()) then return "near_player" end
+    local roll = U.TYL_Hash2D(state.x, state.y, 6511 + state.z * 31) * 100
+    if roll < (story.boards or 0) then
+        if cfg.barricadePercentage > 0 then
+            closeAndLock(obj, owner)
+            Interior.TYL_ProcessBarricade(owner, obj, cfg, true)
+        end
+    elseif roll < (story.boards or 0) + (story.junk or 0) then
+        closeAndLock(obj, owner)
+        Bar.TYL_ProcessSquareBarricades(owner, cfg, owner:getX(), owner:getY(), owner:getZ(), obj)
+    end
+    obj:getModData()[OPENING_TAG] = story.id
+end
+
+local openingOffsets = {{0, -1}, {1, 0}, {0, 1}, {-1, 0}}
+
+local function boardExteriorWindow(window, owner, outside, state)
+    if not outside then return "square_unloaded" end
+    if state.definitionAt(outside) or window:isBarricaded() then return end
+    if isServer() and SafeHouse.getSafeHouse(outside) then return end
+    if not C.decayCanEdit(outside:getX(), outside:getY(), outside:getZ()) then return "near_player" end
+
+    closeAndLock(window, owner)
+    NativeSync.flushSquare(owner)
+    if outside ~= owner then NativeSync.flushSquare(outside) end
+    local barricade = IsoBarricade.AddBarricadeToObject(window, outside ~= owner)
+    if not barricade then return "mutation_failed" end
+
+    if U.TYL_Hash2D(owner:getX(), owner:getY(), 4817 + state.z * 31) < 0.25 then
+        barricade:addMetal(nil, nil)
+    else
+        for _ = 1, 3 do barricade:addPlank(nil, nil) end
+    end
+    U.TYL_MarkEditedAt(outside:getX(), outside:getY(), outside:getZ())
+    if isServer() then barricade:transmitCompleteItemToClients() end
+end
+
+function M.houseStep(square, cfg, state, overBudget)
+    if overBudget() then return false end
+    local objects = square:getObjects()
+    if state.house.added < state.house.goal then
+        Loot.stock(objects, state.roomName, state.house)
+    end
+    if not state.houseLootOnly and cfg.optimization.barricades and not cfg.viewpointCompatibility then
+        for i = objects:size() - 1, 0, -1 do
+            local window = objects:get(i)
+            if U.TYL_InstanceOf(window, "IsoWindow") then
+                local retry = boardExteriorWindow(window, square, window:getOppositeSquare(), state)
+                if retry then return retry end
+            end
+        end
+        for _, offset in ipairs(openingOffsets) do
+            local outside = C.cell:getGridSquare(state.x + offset[1], state.y + offset[2], state.z)
+            if outside and not state.definitionAt(outside) then
+                local window = square:getWindowTo(outside)
+                if window and window:getSquare() == outside then
+                    local retry = boardExteriorWindow(window, outside, outside, state)
+                    if retry then return retry end
+                end
+            end
+        end
+    end
+    return true
+end
+
+local function reinforceOpenings(square, objects, cfg, state, story)
     if cfg.viewpointCompatibility or not cfg.optimization.barricades then return end
     if square:hasModData() and square:getModData()[OPENING_TAG] == story.id then return end
     for i = 0, objects:size() - 1 do
         local obj = objects:get(i)
         if U.TYL_InstanceOf(obj, "IsoWindow") or U.TYL_InstanceOf(obj, "IsoDoor") then
-            local opposite = obj:getOppositeSquare()
-            if not opposite then return "square_unloaded" end
-            if isScopeBoundary(opposite, state.building, state.encounter.record.scope) then
-                if isServer() and SafeHouse.getSafeHouse(opposite) then return end
-                if not C.decayCanEdit(opposite:getX(), opposite:getY(), opposite:getZ()) then return "near_player" end
-                local roll = U.TYL_Hash2D(state.x, state.y, 6511 + state.z * 31) * 100
-                if roll < (story.boards or 0) then
-                    if cfg.barricadePercentage > 0 then Interior.TYL_ProcessBarricade(square, obj, cfg, true) end
-                elseif roll < (story.boards or 0) + (story.junk or 0) then
-                    Bar.TYL_ProcessSquareBarricades(square, cfg, state.x, state.y, state.z, obj)
-                end
-                square:getModData()[OPENING_TAG] = story.id
-                return
+            local retry = reinforceOpening(obj, square, obj:getOppositeSquare(), cfg, state, story)
+            if retry then return retry end
+        end
+    end
+    -- A boundary opening can be carried by the tile on the other side of the wall.
+    for _, offset in ipairs(openingOffsets) do
+        local nextSquare = C.cell:getGridSquare(state.x + offset[1], state.y + offset[2], state.z)
+        if nextSquare and isScopeBoundary(nextSquare, state) then
+            local door = square:getDoorTo(nextSquare)
+            local window = square:getWindowTo(nextSquare)
+            if door and door:getSquare() == nextSquare and U.TYL_InstanceOf(door, "IsoDoor") then
+                local retry = reinforceOpening(door, nextSquare, nextSquare, cfg, state, story)
+                if retry then return retry end
+            end
+            if window and window:getSquare() == nextSquare then
+                local retry = reinforceOpening(window, nextSquare, nextSquare, cfg, state, story)
+                if retry then return retry end
             end
         end
     end
+    U.TYL_MarkEditedAt(state.x, state.y, state.z)
+    square:getModData()[OPENING_TAG] = story.id
 end
 
 local function squareKey(state)
@@ -151,7 +275,7 @@ function M.step(square, cfg, state, overBudget)
     end
     if overBudget() then return false end
     if story.boards or story.junk then
-        local retry = reinforceOpening(square, objects, cfg, state, story)
+        local retry = reinforceOpenings(square, objects, cfg, state, story)
         if retry or state.unloaded then return retry or "square_unloaded" end
     end
     record.completedSquares = record.completedSquares or {}

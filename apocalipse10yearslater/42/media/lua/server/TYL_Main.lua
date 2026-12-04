@@ -52,11 +52,30 @@ local function updateDecayRegistration()
     chunkLoadRegistered = enabled
 end
 
+local function warnUnresolvedMaps()
+    local maps = getLotDirectories()
+    local unresolved = {}
+    for i = 0, maps:size() - 1 do
+        local map = maps:get(i)
+        if not fileExists("media/maps/" .. map .. "/map.info") then
+            unresolved[#unresolved + 1] = string.format("%q", map)
+        end
+    end
+    if #unresolved > 0 then
+        print("[TYL map warning] Cannot resolve map.info for configured Map= entries: "
+            .. table.concat(unresolved, ", ")
+            .. ". Check Mods= and the map folder names. Skipped map folders can suppress building and room data in later maps.")
+    end
+end
+
 info("TYL: server scripts loaded (scheduled server decay)")
 
 if Events.OnInitGlobalModData then
     Events.OnInitGlobalModData.Add(TYL_WakeDecay)
     Events.OnInitGlobalModData.Add(updateDecayRegistration)
+end
+if isServer() and Events.OnServerStarted then
+    Events.OnServerStarted.Add(warnUnresolvedMaps)
 end
 if Events.OnServerStarted then
     Events.OnServerStarted.Add(TYL_WakeDecay)
