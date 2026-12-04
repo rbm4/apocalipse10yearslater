@@ -1,5 +1,6 @@
 local Clock = require("Aging/TYL_AgingClock")
 local Containers = require("Aging/Containers/TYL_ContainerAging")
+local Armor = require("Aging/Vehicles/TYL_VehicleArmor")
 
 local M = {}
 
@@ -15,14 +16,14 @@ local function parked(vehicle)
     return true
 end
 
-local function agePart(vehicle, part, hour, multiplier)
+local function agePart(vehicle, part, hour, multiplier, armor)
     local data = part:getModData()
     local days = Clock.elapsed(data, hour, multiplier)
     if days <= 0 then return end
 
     local condition = part:getCondition()
     local points = Clock.wear(data, days / 10)
-    if condition > 0 and points > 0 then
+    if condition > 0 and points > 0 and not Armor.applyWear(vehicle, armor, part, points) then
         part:setCondition(math.max(0, condition - points))
         vehicle:transmitPartCondition(part)
     end
@@ -58,6 +59,7 @@ function M.step(state, hour, cfg, canEdit)
     if state.part == nil then
         state.part = 0
         if rates.vehicles > 0 then
+            state.armor = Armor.scan(vehicle)
             local days = Clock.elapsed(vehicle:getModData(), hour, rates.vehicles)
             local rust = vehicle:getRust()
             if days > 0 and rust < 1 then
@@ -72,7 +74,7 @@ function M.step(state, hour, cfg, canEdit)
     local part = vehicle:getPartByIndex(state.part)
     local container = rates.containers > 0 and part:getItemContainer()
     if not state.partStarted then
-        if rates.vehicles > 0 then agePart(vehicle, part, hour, rates.vehicles) end
+        if rates.vehicles > 0 then agePart(vehicle, part, hour, rates.vehicles, state.armor) end
         state.partStarted = true
         if container then state.contents = Containers.new(container) end
     end

@@ -1,3 +1,4 @@
+local BPLib = require("ApocalipseBR_BPLib")
 local C = require("Core/TYL_Cache")
 local Data = require("Core/TYL_Data")
 local Rules = require("Core/TYL_Ruleset")
@@ -10,6 +11,7 @@ local MAX_QUEUED = 4
 local RECENT_CAPACITY = 128
 local RETRY_MS = 10000
 local COMPLETE_MS = 60000
+local PROGRESS_MS = 5000
 local CHUNK_WIDTH = 8
 
 -- Building-specific rules can use state.building and state.survivor.
@@ -17,12 +19,42 @@ local function decayBuildingSquare(square, cfg, state, overBudget)
     return Rules.TYL_DecayStep(square, cfg, state, overBudget)
 end
 
-function M.new(jobs, now, count, decaySquare)
+function M.new(owner, now, count, decaySquare)
+    local jobs = BPLib.Jobs.forMod(owner)
+    local progressOwner = owner .. ".progress"
     local queued, recent, recentOrder = {}, {}, {}
     local recentSlot = 0
+    local publication, publishProgress
+
+    local function scheduleProgress(cfg)
+        if cfg.perfLog and (not publication or publication.status ~= "pending") then
+            publication = BPLib.Coalesce.latest(progressOwner, publishProgress, PROGRESS_MS, progressOwner)
+        end
+    end
+
+    publishProgress = function()
+        publication = nil
+        local cfg = Data.TYL_GetConfig()
+        if not cfg or not cfg.perfLog then return end
+
+        local entries = {}
+        for id, job in pairs(queued) do
+            local status = job.ticket.status
+            if status == "pending" or status == "running" then
+                entries[#entries + 1] = string.format(
+                    "building=%s ticket=%d status=%s roomsProcessed=%d/%d rectsProcessed=%d tiles=%d storyTiles=%d unloadedSpans=%d deferredTiles=%d",
+                    id, job.ticket.sequence, job.started and "scanning" or "queued", job.room,
+                    job.building:getRooms():size(), job.rect, job.tiles, job.storyTiles, job.unloadedSpans, job.deferredTiles)
+            end
+        end
+        if #entries == 0 then return end
+
+        table.sort(entries)
+        print("[TYL building decay] " .. table.concat(entries, " | "))
+        scheduleProgress(cfg)
+    end
 
     local function finish(job, partial, cfg)
-        local previous = recent[job.id]
         recentSlot = recentSlot % RECENT_CAPACITY + 1
         local evicted = recentOrder[recentSlot]
         if evicted and recent[evicted.id] == evicted then recent[evicted.id] = nil end
@@ -30,15 +62,11 @@ function M.new(jobs, now, count, decaySquare)
         recentOrder[recentSlot], recent[job.id] = entry, entry
         queued[job.id] = nil
         count(partial and "buildingPassesPartial" or "buildingPassesComplete")
-        if cfg and cfg.perfLog and (job.tiles > 0 or job.storyTiles > 0 or job.storyFinished or partial) then
+        if cfg and cfg.perfLog then
             local story = job.encounter and job.encounter.story.id or "-"
-            local summary = string.format("%s survivor=%s story=%s tiles=%d storyTiles=%d unloadedSpans=%d deferredTiles=%d",
-                partial and "will retry" or "finished", tostring(job.survivor), story, job.tiles, job.storyTiles,
-                job.unloadedSpans, job.deferredTiles)
-            entry.summary = summary
-            if not previous or previous.summary ~= summary then
-                print("TYL: building " .. job.id .. " " .. summary)
-            end
+            print(string.format("TYL: building %s %s ticket=%d survivor=%s story=%s tiles=%d storyTiles=%d unloadedSpans=%d deferredTiles=%d",
+                job.id, partial and "will retry" or "finished", job.ticket.sequence, tostring(job.survivor),
+                story, job.tiles, job.storyTiles, job.unloadedSpans, job.deferredTiles))
         end
         return true
     end
@@ -54,6 +82,7 @@ function M.new(jobs, now, count, decaySquare)
             return finish(job, true)
         end
 
+        job.started = true
         local rooms = job.building:getRooms()
         local encounter = job.encounter
         local scope = encounter and encounter.record.scope
@@ -63,7 +92,6 @@ function M.new(jobs, now, count, decaySquare)
                 if encounter and not job.storyPartial then
                     encounter.record.done = true
                     encounter.record.completedSquares = nil
-                    job.storyFinished = true
                     count("survivorStoriesComplete")
                 end
                 return finish(job, job.partial, cfg)
@@ -136,6 +164,7 @@ function M.new(jobs, now, count, decaySquare)
                 end
             end
         end
+        scheduleProgress(cfg)
         return false
     end
 
@@ -189,6 +218,11 @@ function M.new(jobs, now, count, decaySquare)
         if ticket then
             job.ticket, queued[id] = ticket, job
             count("buildingsQueued")
+            if cfg.perfLog then
+                print(string.format("TYL: building %s queued ticket=%d at %d,%d,%d survivor=%s",
+                    id, ticket.sequence, square:getX(), square:getY(), square:getZ(), tostring(survivor)))
+                scheduleProgress(cfg)
+            end
         end
     end
 

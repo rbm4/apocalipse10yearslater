@@ -220,7 +220,7 @@
  "Sandbox_TYL_perfLog": "Decay Job Trace",
  "Sandbox_TYL_decayRequireHidden": "Keep Decay Away From Players",
  "Sandbox_TYL_decayRequireHidden_tooltip": "Keeps automatic decay a minimum distance from players. The distance scales with the processing radius, up to 12 tiles.",
- "Sandbox_TYL_perfLog_tooltip": "Logs survivor building and story rolls, building pass results, and a decay job summary every 10 seconds.",
+ "Sandbox_TYL_perfLog_tooltip": "Logs survivor building and story rolls, building queue and pass results, active building progress every 5 seconds, and a decay job summary every 10 seconds.",
  "Sandbox_TYL_blendEnabled_Values_option1": "On",
  "Sandbox_TYL_blendEnabled_Values_option2": "On",
  "Sandbox_TYL_blendEnabled_Values_option3": "Off",

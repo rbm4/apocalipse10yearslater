@@ -148,8 +148,9 @@ local function flushTrace(now)
     for key, value in pairs(trace.counts) do fields[#fields + 1] = key .. "=" .. value end
     for name, stage in pairs(trace.stages) do
         fields[#fields + 1] = string.format(
-            "stage.%s[finished=%d disabled=%d failed=%d pending=%d deferred=%d editedSquares=%d maxMs=%.1f]",
-            name, stage.finished, stage.disabled, stage.failed, stage.pending, stage.deferred, stage.edits, stage.maxMs)
+            "stage.%s[finished=%d disabled=%d failed=%d pending=%d deferred=%d checked=%d editedSquares=%d maxMs=%.1f]",
+            name, stage.finished, stage.disabled, stage.failed, stage.pending, stage.deferred, stage.checked,
+            stage.edits, stage.maxMs)
     end
     table.sort(fields)
     local pending = 0
@@ -176,7 +177,9 @@ local function recordStage(state, stageEdits, elapsedMs)
     if name then
         local stage = trace.stages[name]
         if not stage then
-            stage = {finished = 0, disabled = 0, failed = 0, pending = 0, deferred = 0, edits = 0, maxMs = 0}
+            stage = {
+                finished = 0, disabled = 0, failed = 0, pending = 0, deferred = 0, checked = 0, edits = 0, maxMs = 0,
+            }
             trace.stages[name] = stage
         end
         local edits = editedSquareCount(stageEdits)
@@ -376,7 +379,7 @@ local function decaySquare(state, cfg, overBudget, ruleStep, building)
     return true
 end
 
-local buildings = BuildingDecay.new(BPLib.Jobs.forMod(OWNER .. ".building"), serviceNow, countTrace, decaySquare)
+local buildings = BuildingDecay.new(OWNER .. ".building", serviceNow, countTrace, decaySquare)
 
 local function liveAdmin(player)
     return isServer() and Admin.isAdmin(player) and getPlayerByOnlineID(player:getOnlineID()) == player
@@ -395,11 +398,12 @@ local function runAdminDecay(patch, overBudget)
             local x, y = patch.x + offset[1], patch.y + offset[2]
             local square = C.cell:getGridSquare(x, y, patch.z)
             if square and square:getFloor() and not SafeHouse.getSafeHouse(square) then
+                buildings.discover(square, cfg)
                 discoverAging(square, cfg, patch.z == 0)
                 local stamp = Progress.read(square)
                 local replay = stamp == Progress.COMPLETE or stamp == Progress.LEGACY_COMPLETE
                 state = {x = x, y = y, z = patch.z, edited = {}, adminArea = patch, ticket = patch.ticket,
-                    replayDecay = replay, skipAnimalSpawns = replay, classifiedBuildings = patch.classifiedBuildings}
+                    replayDecay = replay, skipAnimalSpawns = replay}
                 patch.target = state
             end
         end
@@ -430,7 +434,7 @@ function M.TYL_QueueAdminDecay(player, args)
     end
     if adminPatches[owner] or pending >= ADMIN_PATCH_CAP then return end
     C.cell = cell
-    local patch = {player = player, x = x, y = y, z = z, next = 1, completed = 0, classifiedBuildings = {}}
+    local patch = {player = player, x = x, y = y, z = z, next = 1, completed = 0}
     patch.ticket = adminJobs.start(runAdminDecay, patch)
     if patch.ticket then
         adminPatches[owner] = patch.ticket
