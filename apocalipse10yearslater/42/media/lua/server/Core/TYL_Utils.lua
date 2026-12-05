@@ -292,8 +292,14 @@ local function TYL_DirtyTileAt(x, y, z)
     TYL_C.mutations = TYL_C.mutations + 1
 end
 
+local function TYL_IsClaimedAt(x, y)
+    return isServer() and SafeHouse.getSafehouseOverlapping(x, y, x + 1, y + 1) ~= nil
+end
+
 local function TYL_CanEditAt(x, y, z)
-    return not isClient() and (not TYL_C.decayCanEdit or TYL_C.decayCanEdit(x, y, z))
+    -- Scheduled decay installs a guard. Player vegetation removal uses the same edit helpers.
+    return not isClient() and (not TYL_C.decayCanEdit
+        or (not TYL_IsClaimedAt(x, y) and TYL_C.decayCanEdit(x, y, z)))
 end
 
 local function TYL_RecordEdit(x, y, z)
@@ -878,7 +884,7 @@ end
 
 local function HoldRelease(key)
     local e = TYL_C.hold[key]
-    if not e then
+    if not e or TYL_IsClaimedAt(e.x, e.y) then
         return 0
     end
     TYL_C.hold[key] = nil
@@ -967,7 +973,7 @@ local function TYL_HoldTick()
             elseif near and not near(e.x, e.y, TYL_C.HOLD_NEAR) then
                 why = "holdFar"
             end
-            if why then
+            if why and not TYL_IsClaimedAt(e.x, e.y) then
                 local st = TYL_C.stats
                 if st then st[why] = (st[why] or 0) + 1 end
                 placed = placed + HoldRelease(key)
@@ -1293,6 +1299,7 @@ M.TYL_Clamped = TYL_Clamped
 M.TYL_ClearTickCaches = TYL_ClearTickCaches
 M.TYL_DirtyTile = TYL_DirtyTile
 M.TYL_DirtyTileAt = TYL_DirtyTileAt
+M.TYL_IsClaimedAt = TYL_IsClaimedAt
 M.TYL_CanEditAt = TYL_CanEditAt
 M.TYL_MarkEditedAt = TYL_MarkEditedAt
 M.TYL_RecordEdit = TYL_RecordEdit

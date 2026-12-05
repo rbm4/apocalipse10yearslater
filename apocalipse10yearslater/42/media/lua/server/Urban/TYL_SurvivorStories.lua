@@ -9,6 +9,24 @@ local U = require("Core/TYL_Utils")
 local M = {}
 local OPENING_TAG = "TYLStoryOpeningV1"
 local ZOMBIE_ATTEMPTS = 3
+local APPLIANCE_CONTAINERS = {
+    fridge = true, freezer = true, stove = true, woodstove = true, microwave = true,
+    dishwasher = true, clothingwasher = true, clothingdryer = true, clothingdryerbasic = true,
+}
+
+function M.hasBlockingFurniture(square)
+    local objects = square:getObjects()
+    for i = 0, objects:size() - 1 do
+        local obj = objects:get(i)
+        local props = obj:getProperties()
+        if props and (props:has("Countertop") or props:has("CountertopAttach")
+            or props:get("CustomName") == "Counter" or props:isTable() or props:has("IsFridge")
+            or U.TYL_InstanceOf(obj, "IsoStove") or APPLIANCE_CONTAINERS[props:get("container")]) then
+            return true
+        end
+    end
+    return false
+end
 
 function M.getOrRoll(building, buildingID, pool)
     local records = ModData.getOrCreate(Catalog.RECORDS_KEY)
@@ -56,12 +74,15 @@ local function placeOccupant(square, state, key)
     if record.spawnSquares[key] or not state.storyRoom then return end
     if not square:isFree(true) or square:getDeadBody() then return end
 
+    -- A player or another decay stage can place furniture after the first pass.
+    local zombieTileBlocked = state.zombieTileBlocked or M.hasBlockingFurniture(square)
+
     for i, entry in ipairs(story.entities) do
         local slot = tostring(i)
         local spawned = record.spawned[slot] or 0
         if entry.kind == "zombie" then
             local trials = record.zombieTrials and record.zombieTrials[slot]
-            if spawned + (trials and trials.skipped or 0) < entry.count then
+            if not zombieTileBlocked and spawned + (trials and trials.skipped or 0) < entry.count then
                 if not trials then
                     record.zombieTrials = record.zombieTrials or {}
                     trials = {failed = 0, skipped = 0, squares = {}}
@@ -154,9 +175,10 @@ end
 local function reinforceOpening(obj, owner, opposite, cfg, state, story)
     if not opposite then return "square_unloaded" end
     if not isScopeBoundary(opposite, state) or obj:isDestroyed() then return end
-    if isServer() and SafeHouse.getSafeHouse(opposite) then return end
+    local x, y, z = opposite:getX(), opposite:getY(), opposite:getZ()
+    if U.TYL_IsClaimedAt(x, y) then return end
     if obj:hasModData() and obj:getModData()[OPENING_TAG] == story.id then return end
-    if not C.decayCanEdit(opposite:getX(), opposite:getY(), opposite:getZ()) then return "near_player" end
+    if not U.TYL_CanEditAt(x, y, z) then return "near_player" end
     local roll = U.TYL_Hash2D(state.x, state.y, 6511 + state.z * 31) * 100
     if roll < (story.boards or 0) then
         if cfg.barricadePercentage > 0 then
@@ -175,8 +197,9 @@ local openingOffsets = {{0, -1}, {1, 0}, {0, 1}, {-1, 0}}
 local function boardExteriorWindow(window, owner, outside, state)
     if not outside then return "square_unloaded" end
     if state.definitionAt(outside) or window:isBarricaded() then return end
-    if isServer() and SafeHouse.getSafeHouse(outside) then return end
-    if not C.decayCanEdit(outside:getX(), outside:getY(), outside:getZ()) then return "near_player" end
+    local x, y, z = outside:getX(), outside:getY(), outside:getZ()
+    if U.TYL_IsClaimedAt(x, y) then return end
+    if not U.TYL_CanEditAt(x, y, z) then return "near_player" end
 
     closeAndLock(window, owner)
     NativeSync.flushSquare(owner)
@@ -255,8 +278,8 @@ local function squareKey(state)
     return state.x .. ":" .. state.y .. ":" .. state.z
 end
 
-function M.squareComplete(record, state)
-    return record.completedSquares and record.completedSquares[squareKey(state)]
+function M.squareComplete(record, key)
+    return record.completedSquares and record.completedSquares[key]
 end
 
 function M.step(square, cfg, state, overBudget)

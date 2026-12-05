@@ -107,7 +107,7 @@ local function canAge(square, cfg)
     local x, y, z = square:getX(), square:getY(), square:getZ()
     if C.cell:getGridSquare(x, y, z) ~= square then return false, "square_unloaded" end
     if isNearPlayer(x, y, minimumPlayerDistance(cfg)) then return false, "near_player" end
-    if isServer() and SafeHouse.getSafeHouse(square) then return false, "safehouse" end
+    if U.TYL_IsClaimedAt(x, y) then return false, "safehouse" end
     return true
 end
 
@@ -288,18 +288,22 @@ local function decaySquare(state, cfg, overBudget, ruleStep, building)
     local area = state.adminArea
     local distance = area and 0 or minimumPlayerDistance(cfg)
     local square = C.cell:getGridSquare(x, y, z)
-    if not square then return "square_unloaded" end
-    if not square:getFloor() then return "no_floor" end
-    if area and SafeHouse.getSafeHouse(square) then return "safehouse" end
+    if not square then return state.buildingExtension and "no_square" or "square_unloaded" end
+    -- Exterior walls and roof sprites can occupy a square without a solid floor.
+    if not square:getFloor() and (not state.buildingExtension or square:getObjects():isEmpty()) then return "no_floor" end
+    if U.TYL_IsClaimedAt(x, y) then return "safehouse" end
     if building then
-        if BuildingDecay.definitionAt(square) ~= building then return "outside_building" end
+        local owner, source = BuildingDecay.definitionAt(square)
+        if owner ~= building and (not state.buildingExtension or owner or source == "map_unavailable") then
+            return "outside_building"
+        end
     elseif state.sweepAllowsEdit then
         if BuildingDecay.definitionAt(square) then return "building_owned" end
     elseif buildings.discover(square, cfg, area ~= nil) then
         if not area then discoverAging(square, cfg, z == 0) end
         return "building_owned"
     end
-    state.protectExteriorOpening = not building and protectExteriorOpening or nil
+    state.protectExteriorOpening = (not building or state.buildingExtension) and protectExteriorOpening or nil
     if building and not state.agingDiscovered then
         discoverAging(square, cfg, false)
         state.agingDiscovered = true
@@ -327,7 +331,6 @@ local function decaySquare(state, cfg, overBudget, ruleStep, building)
             state.unloaded = true
             return false
         end
-        if area and SafeHouse.getSafeHouse(live) then return false end
         if targetX == x and targetY == y and targetZ == z then
             if live ~= square then state.unloaded = true end
             return not state.unloaded
@@ -339,7 +342,7 @@ local function decaySquare(state, cfg, overBudget, ruleStep, building)
             -- An exterior board may attach to the other side of this opening.
             local adjacentExterior = storyPhase and not targetBuilding and targetZ == z
                 and math.abs(targetX - x) + math.abs(targetY - y) == 1
-            if not adjacentExterior or (isServer() and SafeHouse.getSafeHouse(live)) then return false end
+            if not adjacentExterior then return false end
         end
         return not isNearPlayer(targetX, targetY, distance)
     end
@@ -386,6 +389,9 @@ end
 
 buildings = BuildingDecay.new(OWNER .. ".building", serviceNow, countTrace, decaySquare)
 
+M.TYL_SetBuildingLookupEnabled = buildings.setLookupEnabled
+M.TYL_LookupLoadedBuildings = buildings.lookupChunk
+
 local function liveAdmin(player)
     return isServer() and Admin.isAdmin(player) and getPlayerByOnlineID(player:getOnlineID()) == player
 end
@@ -407,7 +413,7 @@ local function runAdminDecay(patch, overBudget)
                 blocked = "square_unloaded"
             elseif not square:getFloor() then
                 blocked = "no_floor"
-            elseif SafeHouse.getSafeHouse(square) then
+            elseif U.TYL_IsClaimedAt(x, y) then
                 blocked = "safehouse"
             end
             if not blocked then
@@ -440,7 +446,7 @@ function M.TYL_QueueAdminDecay(player, args)
     if not Admin.canTarget(player, x, y, z) or not C.gmdReady then return end
     local cell = C.apiCell()
     local square = cell and cell:getGridSquare(x, y, z)
-    if not square or not square:getFloor() or SafeHouse.getSafeHouse(square) then return end
+    if not square or not square:getFloor() or U.TYL_IsClaimedAt(x, y) then return end
 
     local owner = player:getOnlineID()
     local pending = 0
@@ -470,12 +476,12 @@ end
 
 function M.TYL_DecayRegionSquare(state, cfg, overBudget)
     local result = decaySquare(state, cfg, overBudget, Rules.TYL_DecayStep)
-    if result == "no_floor" or result == "building_owned" then return true end
+    if result == "no_floor" or result == "building_owned" or result == "safehouse" then return true end
     if type(result) == "string" or state.roadDeferred or state.snapshotDeferred then return "retry" end
     return result
 end
 
-local function decayLoadingChunk(chunk, cfg, overBudget, handledBySweep)
+local function decayLoadingChunk(chunk, cfg, overBudget, handledBySweep, buildingLookup)
     if chunk:getMinLevel() > 0 or chunk:getMaxLevel() < 0 then return end
     local distance = minimumPlayerDistance(cfg)
     local originX, originY
@@ -495,13 +501,18 @@ local function decayLoadingChunk(chunk, cfg, overBudget, handledBySweep)
         for localX = 0, CHUNK_WIDTH - 1 do
             if overBudget() then return end
             local square = chunk:getGridSquare(localX, localY, 0)
-            if square and square:getFloor() then
+            if square and square:getFloor() and not U.TYL_IsClaimedAt(square:getX(), square:getY()) then
                 local x, y = square:getX(), square:getY()
                 if handledBySweep then
                     if handledBySweep(x, y) then return end
                     handledBySweep = nil
                 end
-                local buildingOwned = buildings.discover(square, cfg)
+                local buildingOwned
+                if buildingLookup then
+                    buildingOwned = BuildingDecay.definitionAt(square) ~= nil
+                else
+                    buildingOwned = buildings.discover(square, cfg)
+                end
                 discoverAging(square, cfg, true)
                 originX, originY = x - localX, y - localY
                 if not buildingOwned and not isNearPlayer(x, y, distance)
@@ -536,7 +547,7 @@ function M.TYL_ResetLoadDecayBudget()
     loadDecayRemaining = loadDecayBudget
 end
 
-function M.TYL_DecayOnChunkLoad(chunk, handledBySweep)
+function M.TYL_DecayOnChunkLoad(chunk, handledBySweep, buildingLookup)
     if loadDecayRemaining <= 0 then
         countTrace("loadChunksSkippedBudget")
         return
@@ -554,7 +565,9 @@ function M.TYL_DecayOnChunkLoad(chunk, handledBySweep)
         if not C.cell then return end
         if cfg.decayRequireDistance then MP.TYL_UpdatePlayerBoxes() end
         U.TYL_ClearTickCaches()
-        NativeSync.withSnapshot(function() decayLoadingChunk(chunk, cfg, overBudget, handledBySweep) end)
+        NativeSync.withSnapshot(function()
+            decayLoadingChunk(chunk, cfg, overBudget, handledBySweep, buildingLookup)
+        end)
     end)
     C.decayWork, C.decayCanEdit, C.decaySquareAt = nil, nil, nil
     U.TYL_ClearTickCaches()
@@ -628,7 +641,7 @@ runPatch = function(patch, overBudget)
             target.ticket = patch.ticket
             local result = decaySquare(target, cfg, overBudget, Rules.TYL_DecayStep)
             patch.lastEdit = target.lastEdit or patch.lastEdit
-            if result == "near_player" or result == "building_owned" then
+            if result == "near_player" or result == "building_owned" or result == "safehouse" then
                 countTrace("patchSkip." .. result)
             elseif type(result) == "string" then
                 return rollNewSeed(patch, box, result)
@@ -669,7 +682,8 @@ local function servicePatches()
 end
 
 local function patchSquare(cfg, box, x, y, z, exclusionDistance)
-    if not inRange(box, x, y, cfg) or nearbyPlayer(x, y, x, y, exclusionDistance) then return end
+    if not inRange(box, x, y, cfg) or nearbyPlayer(x, y, x, y, exclusionDistance)
+        or U.TYL_IsClaimedAt(x, y) then return end
     local square = C.cell:getGridSquare(x, y, z)
     if square and square:getFloor() then return square end
 end
@@ -724,6 +738,10 @@ local function queueCandidate(cfg, box, x, y, z, nearby, exclusionDistance, now,
     end
     if not square:getFloor() then
         countTrace("probeSkip.no_floor")
+        return false
+    end
+    if U.TYL_IsClaimedAt(x, y) then
+        countTrace("probeSkip.safehouse")
         return false
     end
     if buildings.discover(square, cfg) then
@@ -923,10 +941,8 @@ local function maintainWorld()
     local prune = pruneRequested
     pruneRequested = false
     local distance = minimumPlayerDistance(cfg)
-    if distance > 0 then
-        C.decayCanEdit = function(x, y)
-            return not isNearPlayer(x, y, distance)
-        end
+    C.decayCanEdit = function(x, y)
+        return not isNearPlayer(x, y, distance)
     end
     local ok, err = pcall(NativeSync.batch, function()
         if Blend.TYL_B_HasQueued() then Blend.TYL_B_DrainTick(cfg, 1, false, 0) end
@@ -964,6 +980,7 @@ local function serviceDecay()
         return IDLE_DELAY_MS
     end
 
+    buildings.scheduleLookup()
     if now >= nextAgingAt then
         revisitAging()
         nextAgingAt = now + IDLE_DELAY_MS

@@ -124,6 +124,102 @@ local CACHE_CAPACITY = 128
 local cached, cacheOrder = {}, {}
 local cacheSlot = 0
 
+local MAX_POOL_WEIGHT = 2147483647
+local registeredIDs = {}
+local totalWeight = 0
+for _, story in ipairs(stories) do
+    registeredIDs[story.id] = true
+    totalWeight = totalWeight + story.weight
+end
+
+local function isInteger(value, minimum, maximum)
+    return type(value) == "number" and value >= minimum and value <= maximum and value == math.floor(value)
+end
+
+local function isString(value)
+    return type(value) == "string" and value ~= ""
+end
+
+local function validateRooms(rooms, field)
+    assert(type(rooms) == "table", "story." .. field .. " must be a room-name set")
+    local hasRooms = false
+    for name, included in pairs(rooms) do
+        assert(isString(name) and name == string.lower(name) and included == true,
+            "story." .. field .. " must map lowercase room names to true")
+        hasRooms = true
+    end
+    assert(hasRooms, "story." .. field .. " must contain at least one room name")
+end
+
+local function validateList(list, field, validateEntry)
+    assert(type(list) == "table", "story." .. field .. " must be an array")
+    local length = #list
+    local count = 0
+    for index, entry in pairs(list) do
+        assert(isInteger(index, 1, length), "story." .. field .. " must be a dense array")
+        validateEntry(entry)
+        count = count + 1
+    end
+    assert(count == length, "story." .. field .. " must be a dense array")
+end
+
+local function validateEntity(entry)
+    assert(type(entry) == "table" and isInteger(entry.count, 1, MAX_POOL_WEIGHT),
+        "story entities must have a positive integer count")
+    assert(entry.kind == "zombie" or entry.kind == "human" or entry.kind == "skeleton",
+        "story entity kind must be zombie, human, or skeleton")
+    assert(entry.outfit == nil or isString(entry.outfit), "story entity outfit must be a string")
+    assert(entry.female == nil or isInteger(entry.female, 0, 100), "story entity female must be a percentage")
+    assert(entry.heldItem == nil or isString(entry.heldItem), "story entity heldItem must be an item ID")
+end
+
+--- Register once from media/lua/server at load time. Returns true or raises a validation error.
+--- Required: a stable, unique id, a positive integer weight, and rooms (lowercase map room names mapped to true).
+--- Entities and loot are optional arrays. Zombie entries accept outfit and female (0-100).
+--- Body entries accept heldItem (qualified item ID). Loot uses Base item names without the module prefix.
+--- Optional room limits: minRoomArea, minLevel, adjacent (same format as rooms), adjacentShop (boolean).
+--- Optional boards and junk are percentage chances for reinforcement at the encounter boundary.
+--- Optional fits(signals) is a building filter. Signals include roomAreas (largest area per room name),
+--- roomCount, totalArea, garageRooms, shop, minLevel, and maxLevel.
+--- Registered stories are room-scoped. Treat their definitions as immutable after registration.
+function M.register(definition)
+    assert(type(definition) == "table" and isString(definition.id), "story requires a nonempty id")
+    assert(not registeredIDs[definition.id], "survivor story already registered: " .. definition.id)
+    assert(isInteger(definition.weight, 1, MAX_POOL_WEIGHT - totalWeight), "story weight is outside the supported range")
+    validateRooms(definition.rooms, "rooms")
+    if definition.adjacent ~= nil then validateRooms(definition.adjacent, "adjacent") end
+    assert(definition.adjacentShop == nil or type(definition.adjacentShop) == "boolean",
+        "story.adjacentShop must be a boolean")
+    assert(definition.fits == nil or type(definition.fits) == "function", "story.fits must be a function")
+    assert(definition.minRoomArea == nil or isInteger(definition.minRoomArea, 1, MAX_ANCHOR_AREA),
+        "story.minRoomArea must be between 1 and " .. MAX_ANCHOR_AREA)
+    assert(definition.minLevel == nil or isInteger(definition.minLevel, -MAX_POOL_WEIGHT, MAX_POOL_WEIGHT),
+        "story.minLevel must be an integer")
+    local boards, junk = definition.boards, definition.junk
+    assert((boards == nil or isInteger(boards, 0, 100)) and (junk == nil or isInteger(junk, 0, 100))
+        and (boards or 0) + (junk or 0) <= 100, "story boards and junk must be percentages totaling at most 100")
+
+    local entities, loot = definition.entities, definition.loot
+    if entities ~= nil then validateList(entities, "entities", validateEntity) end
+    if loot ~= nil then
+        validateList(loot, "loot", function(item)
+            assert(isString(item), "story loot entries must be Base item names")
+        end)
+    end
+
+    local story = {
+        id = definition.id, weight = definition.weight, rooms = definition.rooms,
+        entities = entities or {}, loot = loot or {}, scoped = true,
+        fits = definition.fits, minRoomArea = definition.minRoomArea, minLevel = definition.minLevel,
+        adjacent = definition.adjacent, adjacentShop = definition.adjacentShop, boards = boards, junk = junk,
+    }
+    stories[#stories + 1] = story
+    registeredIDs[story.id] = true
+    totalWeight = totalWeight + story.weight
+    cached, cacheOrder, cacheSlot = {}, {}, 0
+    return true
+end
+
 local function readBuilding(building)
     local rooms = building:getRooms()
     local signals = {roomAreas = {}, roomCount = rooms:size(), totalArea = 0, garageRooms = 0, shop = false}
@@ -205,8 +301,8 @@ function M.forBuilding(building)
     pool = {stories = {}, byId = {}, anchors = {}, weight = 0}
     for _, story in ipairs(stories) do
         local eligible
-        if story.fits then
-            if story.fits(signals) then
+        if story.scoped or story.fits then
+            if not story.fits or story.fits(signals) then
                 local anchors = findAnchors(building, story)
                 if #anchors > 0 then
                     pool.anchors[story.id] = anchors

@@ -25,7 +25,7 @@ local function wallAt(square, face)
 end
 
 local function claimed(square)
-    return isServer() and SafeHouse.getSafeHouse(square) ~= nil
+    return U.TYL_IsClaimedAt(square:getX(), square:getY())
 end
 
 local function alreadyDecoratedOrKidsRoom(square)

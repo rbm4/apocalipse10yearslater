@@ -13,18 +13,22 @@ local RETRY_MS = 10000
 local COMPLETE_MS = 60000
 local PROGRESS_MS = 5000
 local CHUNK_WIDTH = 8
+local LOOKUP_DELAY_MS = 500
+local LOOKUP_BATCH_SIZE = 16
 
 -- Building-specific rules can use state.building and state.survivor.
 local function decayBuildingSquare(square, cfg, state, overBudget)
     return Rules.TYL_DecayStep(square, cfg, state, overBudget)
 end
 
-function M.definitionAt(square)
+function M.definitionAt(square, grid)
     local building = square:getBuildingDef()
     if building then return building, "live_room" end
 
-    local world = getWorld()
-    local grid = world and world:getMetaGrid()
+    if grid == nil then
+        local world = getWorld()
+        grid = world and world:getMetaGrid()
+    end
     if not grid then return nil, "map_unavailable" end
     local room = grid:getRoomAt(square:getX(), square:getY(), square:getZ())
     if not room then return nil, "no_room" end
@@ -90,7 +94,7 @@ function M.new(owner, now, count, decaySquare)
         recentSlot = recentSlot % RECENT_CAPACITY + 1
         local evicted = recentOrder[recentSlot]
         if evicted and recent[evicted.id] == evicted then recent[evicted.id] = nil end
-        local entry = {id = job.id, untilMs = now() + (partial and RETRY_MS or COMPLETE_MS)}
+        local entry = {id = job.id, partial = partial, untilMs = now() + (partial and RETRY_MS or COMPLETE_MS)}
         recentOrder[recentSlot], recent[job.id] = entry, entry
         queued[job.id] = nil
         count(partial and "buildingPassesPartial" or "buildingPassesComplete")
@@ -105,6 +109,100 @@ function M.new(owner, now, count, decaySquare)
                 #decisions > 0 and (" decisions=" .. table.concat(decisions, ",")) or ""))
         end
         return true
+    end
+
+    local function processTile(job, cfg, overBudget, loadedChunks)
+        local bounds = job.bounds
+        local border = job.phase == "border"
+        local survivors = job.phase == "survivors"
+        local key = job.x .. ":" .. job.y .. ":" .. bounds.z
+        local result = job.decayResults[key]
+        local encounter = job.encounter
+        local housePending = survivors and job.house and not job.house.squares[key]
+        local storyPending = survivors and bounds.storyArea and not Stories.squareComplete(encounter.record, key)
+        local eligible = (survivors and (result == "ready" or result == "furniture")
+            and (housePending or storyPending))
+            or (not survivors and result == nil and not (border and job.borderSeen[key]))
+        if not eligible then
+            job.x = job.x + 1
+            return
+        end
+
+        local chunkX = job.x - job.x % CHUNK_WIDTH
+        local chunkY = job.y - job.y % CHUNK_WIDTH
+        local chunkKey = chunkX .. ":" .. chunkY
+        local loaded = loadedChunks[chunkKey]
+        if loaded == nil then
+            loaded = C.cell:getChunkForGridSquare(chunkX, chunkY, 0) ~= nil
+            loadedChunks[chunkKey] = loaded
+        end
+        if not loaded then
+            job.partial, job.target = true, nil
+            if not border then
+                if bounds.storyArea then job.storyPartial = true end
+                if job.house then job.housePartial = true end
+            end
+            job.unloadedSpans = job.unloadedSpans + 1
+            job.x = chunkX + CHUNK_WIDTH
+            return
+        end
+
+        local state = job.target
+        if not state then
+            state = {x = job.x, y = job.y, z = bounds.z, building = job.building,
+                buildingExtension = border, survivor = job.survivor, edited = {},
+                ticket = job.ticket, encounter = encounter, definitionAt = M.definitionAt,
+                storyRoom = bounds.storyRoom, zombieTileBlocked = result == "furniture",
+                house = job.house, houseLootOnly = job.houseLootOnly, roomName = bounds.roomName,
+                housePhase = housePending, storyPhase = survivors and not housePending}
+            job.target = state
+        end
+        local rule = state.housePhase and Stories.houseStep
+            or (state.storyPhase and Stories.step or decayBuildingSquare)
+        local done, reason = decaySquare(state, cfg, overBudget, rule, job.building)
+        if not done then return end
+
+        local decision = reason or (done ~= true and done) or (state.roadDeferred and "road_deferred")
+        if cfg.decayDebug.buildings and decision then
+            job.decisions[decision] = (job.decisions[decision] or 0) + 1
+        end
+        local deferred = done == "square_unloaded" or done == "near_player"
+            or done == "mutation_failed" or state.roadDeferred or state.snapshotDeferred
+        if deferred then
+            job.partial = true
+            if not border then
+                if bounds.storyArea then job.storyPartial = true end
+                if job.house and not state.storyPhase then job.housePartial = true end
+            end
+            job.deferredTiles = job.deferredTiles + 1
+        end
+        local ready = done == true and not deferred
+        if state.housePhase then
+            if ready then job.house.squares[key] = true end
+        elseif state.storyPhase then
+            if ready then job.storyTiles = job.storyTiles + 1 end
+        else
+            if border then
+                job.borderSeen[key] = true
+            else
+                -- Only original room tiles can earn eligibility for the survivor pass.
+                job.decayResults[key] = ready and "ready" or "unavailable"
+                if ready and state.storyRoom then
+                    local square = C.cell:getGridSquare(state.x, state.y, state.z)
+                    if square and Stories.hasBlockingFurniture(square) then job.decayResults[key] = "furniture" end
+                end
+            end
+            if state.markedComplete then
+                job.tiles = job.tiles + 1
+                count("buildingTilesComplete")
+            end
+        end
+        if state.housePhase and storyPending and ready then
+            state.housePhase, state.storyPhase = nil, true
+        else
+            job.target = nil
+            job.x = job.x + 1
+        end
     end
 
     local function run(job, overBudget)
@@ -131,104 +229,60 @@ function M.new(owner, now, count, decaySquare)
         local scope = encounter and encounter.record.scope
         local loadedChunks = {}
         while not overBudget() do
+            local border = job.phase == "border"
             if job.room >= rooms:size() then
-                if job.house and not job.housePartial then
-                    job.house.done = true
-                    job.house.lootDone = true
-                    job.house.squares = nil
-                end
-                if encounter and not job.storyPartial then
-                    encounter.record.done = true
-                    encounter.record.completedSquares = nil
-                    count("survivorStoriesComplete")
-                end
-                return finish(job, job.partial, cfg)
-            end
-            local room = rooms:get(job.room)
-            local z = room:getZ()
-            local rects = room:getRects()
-            if encounter and job.rect == 0 and not job.bounds then
-                job.storyArea = not scope or scope[room:getIDString()]
-                job.storyRoom = job.storyArea and StoryCatalog.matchesRoom(encounter.story, room)
-            end
-            if job.rect >= rects:size() then
-                job.room, job.rect = job.room + 1, 0
-            else
-                if not job.bounds then
-                    local rect = rects:get(job.rect)
-                    job.bounds = {x = rect:getX(), x2 = rect:getX2(), y2 = rect:getY2()}
-                    job.x, job.y = job.bounds.x, rect:getY()
-                end
-                local bounds = job.bounds
-                if job.y >= bounds.y2 or bounds.x >= bounds.x2 then
-                    job.bounds, job.rect = nil, job.rect + 1
+                if job.phase == "rooms" then
+                    job.phase, job.room, job.rect = "border", 0, 0
+                elseif border and (job.house or encounter) then
+                    job.phase, job.room, job.rect = "survivors", 0, 0
                 else
-                    local chunkX = job.x - job.x % CHUNK_WIDTH
-                    local chunkY = job.y - job.y % CHUNK_WIDTH
-                    local key = chunkX .. ":" .. chunkY
-                    local loaded = loadedChunks[key]
-                    if loaded == nil then
-                        loaded = C.cell:getChunkForGridSquare(chunkX, chunkY, 0) ~= nil
-                        loadedChunks[key] = loaded
+                    if job.house and not job.housePartial then
+                        job.house.done = true
+                        job.house.lootDone = true
+                        job.house.squares = nil
                     end
-                    local state = job.target
-                    if not loaded then
-                        job.partial, job.target = true, nil
-                        if job.storyArea then job.storyPartial = true end
-                        if job.house then job.housePartial = true end
-                        job.unloadedSpans = job.unloadedSpans + 1
-                        job.x = chunkX + CHUNK_WIDTH
+                    if encounter and not job.storyPartial then
+                        encounter.record.done = true
+                        encounter.record.completedSquares = nil
+                        count("survivorStoriesComplete")
+                    end
+                    return finish(job, job.partial, cfg)
+                end
+            else
+                local room = rooms:get(job.room)
+                local rects = room:getRects()
+                if job.rect >= rects:size() then
+                    job.room, job.rect = job.room + 1, 0
+                else
+                    if not job.bounds then
+                        local rect = rects:get(job.rect)
+                        local storyArea = not border and encounter and (not scope or scope[room:getIDString()])
+                        local padding = border and 1 or 0
+                        job.bounds = {
+                            x = rect:getX() - padding,
+                            x2 = rect:getX2() + padding,
+                            y = rect:getY() - padding,
+                            y2 = rect:getY2() + padding,
+                            z = room:getZ() + (job.roof and 1 or 0),
+                            storyArea = storyArea,
+                            storyRoom = storyArea and StoryCatalog.matchesRoom(encounter.story, room),
+                            roomName = room:getName(),
+                        }
+                        job.x, job.y = job.bounds.x, job.bounds.y
+                    end
+                    local bounds = job.bounds
+                    if job.y >= bounds.y2 or bounds.x >= bounds.x2 then
+                        job.bounds = nil
+                        if border and not job.roof then
+                            -- Check the floor above the footprint for roof tiles and overhangs.
+                            job.roof = true
+                        else
+                            job.roof, job.rect = nil, job.rect + 1
+                        end
                     else
-                        if not state then
-                            state = {x = job.x, y = job.y, z = z, building = job.building,
-                                survivor = job.survivor, edited = {}, ticket = job.ticket,
-                                encounter = encounter, storyRoom = job.storyRoom, definitionAt = M.definitionAt,
-                                house = job.house, houseLootOnly = job.houseLootOnly, roomName = room:getName()}
-                            job.target = state
-                        end
-                        local rule = state.housePhase and Stories.houseStep
-                            or (state.storyPhase and Stories.step or decayBuildingSquare)
-                        local done, reason = decaySquare(state, cfg, overBudget, rule, job.building)
-                        if done then
-                            local decision = reason or (done ~= true and done) or (state.roadDeferred and "road_deferred")
-                            if cfg.decayDebug.buildings and decision then
-                                job.decisions[decision] = (job.decisions[decision] or 0) + 1
-                            end
-                            local deferred = done == "square_unloaded" or done == "near_player"
-                                or done == "mutation_failed" or state.roadDeferred or state.snapshotDeferred
-                            if deferred then
-                                job.partial = true
-                                if job.storyArea then job.storyPartial = true end
-                                if job.house and not state.storyPhase then job.housePartial = true end
-                                job.deferredTiles = job.deferredTiles + 1
-                            end
-                            local key = state.x .. ":" .. state.y .. ":" .. state.z
-                            if state.housePhase then
-                                state.housePhase = nil
-                                if done == true and not deferred then job.house.squares[key] = true end
-                            elseif state.storyPhase then
-                                if done == true then job.storyTiles = job.storyTiles + 1 end
-                            elseif state.markedComplete then
-                                job.tiles = job.tiles + 1
-                                count("buildingTilesComplete")
-                            end
-                            local nextPhase = false
-                            if done == true and not deferred and not state.storyPhase then
-                                if job.house and not job.house.squares[key] then
-                                    state.housePhase = true
-                                    nextPhase = true
-                                elseif job.storyArea and not Stories.squareComplete(encounter.record, state) then
-                                    state.storyPhase = true
-                                    nextPhase = true
-                                end
-                            end
-                            if not nextPhase then
-                                job.target = nil
-                                job.x = job.x + 1
-                            end
-                        end
+                        processTile(job, cfg, overBudget, loadedChunks)
+                        if job.x >= bounds.x2 then job.x, job.y = bounds.x, job.y + 1 end
                     end
-                    if job.x >= bounds.x2 then job.x, job.y = bounds.x, job.y + 1 end
                 end
             end
         end
@@ -236,8 +290,9 @@ function M.new(owner, now, count, decaySquare)
         return false
     end
 
-    local function discover(square, cfg, adminProbe)
-        local building, source = M.definitionAt(square)
+    local function discover(square, cfg, adminProbe, building)
+        local source
+        if not building then building, source = M.definitionAt(square) end
         local id = building and building:getIDString()
         if adminProbe and cfg.decayDebug.buildings then
             print(string.format("[TYL building probe] square=%d,%d,%d source=%s building=%s",
@@ -258,7 +313,7 @@ function M.new(owner, now, count, decaySquare)
         local last = recent[id]
         if last and last.untilMs > now() then
             logSkip(cfg, id, square, "recent_pass")
-            return true, survivor
+            return true, survivor, last.partial and last.untilMs
         end
 
         local pending = 0
@@ -272,9 +327,10 @@ function M.new(owner, now, count, decaySquare)
         end
         if queued[id] or pending >= MAX_QUEUED then
             logSkip(cfg, id, square, queued[id] and "already_queued" or "building_queue_full")
-            return true, survivor
+            return true, survivor, now() + LOOKUP_DELAY_MS
         end
-        local job = {id = id, building = building, survivor = survivor, room = 0, rect = 0,
+        local job = {id = id, building = building, survivor = survivor, phase = "rooms", room = 0, rect = 0,
+            decayResults = {}, borderSeen = {},
             tiles = 0, storyTiles = 0, unloadedSpans = 0, deferredTiles = 0, decisions = {}}
         local storyStatus = "none"
         if survivor then
@@ -316,11 +372,116 @@ function M.new(owner, now, count, decaySquare)
             scheduleProgress(cfg)
         else
             logSkip(cfg, id, square, reason or "scheduler_rejected")
+            return true, survivor, now() + LOOKUP_DELAY_MS
         end
         return true, survivor
     end
 
-    return {discover = discover}
+    local lookupOwner = owner .. ".lookup"
+    local lookupEnabled, lookupTicket
+    local lookupQueue, lookupById = {}, {}
+    local lookupHead, lookupTail = 1, 0
+    local publishLookup
+
+    local function scheduleLookup()
+        if lookupEnabled and lookupHead <= lookupTail
+            and (not lookupTicket or lookupTicket.status ~= "pending") then
+            lookupTicket = BPLib.Coalesce.latest(lookupOwner, publishLookup, LOOKUP_DELAY_MS, lookupOwner)
+        end
+    end
+
+    local function clearLookup()
+        if lookupTicket then BPLib.Coalesce.cancel(lookupOwner, lookupOwner) end
+        lookupTicket = nil
+        lookupQueue, lookupById = {}, {}
+        lookupHead, lookupTail = 1, 0
+    end
+
+    if Events.OnInitGlobalModData then Events.OnInitGlobalModData.Add(clearLookup) end
+    if Events.OnDisconnect then Events.OnDisconnect.Add(clearLookup) end
+
+    local function setLookupEnabled(enabled)
+        lookupEnabled = enabled
+        if not enabled then clearLookup() end
+    end
+
+    publishLookup = function()
+        lookupTicket = nil
+        local cfg, cell = Data.TYL_GetConfig(), C.apiCell()
+        if not lookupEnabled then return end
+        if not cfg or cfg._sbxPending or not cell then
+            scheduleLookup()
+            return
+        end
+        if cfg.optimization.radius < 1 then
+            clearLookup()
+            return
+        end
+        C.cell = cell
+
+        local time = now()
+        -- Retry entries at the tail so a busy building or a partial pass cannot block other buildings.
+        local last = math.min(lookupTail, lookupHead + LOOKUP_BATCH_SIZE - 1)
+        while lookupHead <= last and not BPLib.Jobs.checkpoint() do
+            local entry = lookupQueue[lookupHead]
+            lookupQueue[lookupHead] = nil
+            lookupHead = lookupHead + 1
+            if not entry.retryAt or entry.retryAt <= time then
+                entry.retryAt = nil
+                for _, point in pairs(entry.points) do
+                    local square = cell:getGridSquare(point.x, point.y, point.z)
+                    local building = square and M.definitionAt(square)
+                    if building and building:getIDString() == entry.id then
+                        local _, _, retryAt = discover(square, cfg, false, building)
+                        entry.retryAt = retryAt
+                        break
+                    end
+                end
+            end
+            if entry.retryAt then
+                lookupTail = lookupTail + 1
+                lookupQueue[lookupTail] = entry
+            else
+                lookupById[entry.id] = nil
+            end
+        end
+        if lookupHead > lookupTail then lookupHead, lookupTail = 1, 0 end
+        scheduleLookup()
+    end
+
+    local function lookupChunk(chunk)
+        if not lookupEnabled or not C.gmdReady then return end
+        local cfg = Data.TYL_GetConfig()
+        if not cfg or cfg._sbxPending or cfg.optimization.radius < 1 then return end
+        local world = getWorld()
+        local grid = world and world:getMetaGrid() or false
+        local seen = {}
+        for z = chunk:getMinLevel(), chunk:getMaxLevel() do
+            for y = 0, CHUNK_WIDTH - 1 do
+                for x = 0, CHUNK_WIDTH - 1 do
+                    local square = chunk:getGridSquare(x, y, z)
+                    local building = square and M.definitionAt(square, grid)
+                    if building and not seen[building] then
+                        seen[building] = true
+                        local id = building:getIDString()
+                        local entry = lookupById[id]
+                        if not entry then
+                            entry = {id = id, points = {}}
+                            lookupTail = lookupTail + 1
+                            lookupQueue[lookupTail], lookupById[id] = entry, entry
+                        end
+                        -- Keep one coordinate per chunk. Any still-loaded part can start the pass.
+                        local wx, wy = square:getX(), square:getY()
+                        entry.points[(wx - x) .. ":" .. (wy - y)] = {x = wx, y = wy, z = z}
+                    end
+                end
+            end
+        end
+        scheduleLookup()
+    end
+
+    return {discover = discover, lookupChunk = lookupChunk, scheduleLookup = scheduleLookup,
+        setLookupEnabled = setLookupEnabled}
 end
 
 return M

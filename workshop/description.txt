@@ -38,6 +38,41 @@ Limits the onTick work to 20ms, and onChunkLoad work to 100ms.
 
 Mod comes with most debug messages activated, you may disable them in the sandbox settings
 
+[h2]Survivor building spawns[/h2]
+
+As the world decays, eligible unclaimed buildings have a 5% chance by default to host a survivor story. You can adjust the odds or set an interval in the Urban sandbox settings. Find parties and police scenes in houses, zombie bands in garages, and last stands in apartments, offices, shops, schools, and clinics. Each story can leave behind themed zombies, bodies or skeletons, supplies, and signs of barricading.
+
+[h3]Register your own survivor stories[/h3]
+Add [b]apocalipse10yearslater[/b] as a dependency in your mod.info. Put the registration in a Lua file under [b]media/lua/server[/b] so it runs at load time. Use a stable ID prefixed with your mod ID. Weight controls selection among eligible stories. Saved buildings keep their rolls and story IDs.
+
+[b]Room loot and story loot[/b]
+Survivor buildings get a few bonus items drawn from the game's loot tables for each container's map room and container type, with generic loot and dry food as fallbacks. The optional [b]loot[/b] list adds a fixed story stash on top of that. The mod tries to place one of each listed item in unlooted containers within the encounter. Use Base item names without the Base. prefix.
+
+[b]Full example based on the built-in Bathroom Zombies story[/b]
+[b]rooms[/b] uses lowercase map room names to decide where the entities spawn. [b]outfit[/b] is the game's outfit ID. Other entity kinds include [b]human[/b] (corpse) and [b]skeleton[/b].
+
+[code]
+local Stories = require("Urban/TYL_SurvivorStoryCatalog") -- Load the API.
+
+Stories.register({ -- Add this story to the selection pool.
+    id = "MyMod.BathroomZombies", -- Use your mod's ID prefix.
+    weight = 12, -- Relative chance among eligible stories.
+    rooms = {bathroom = true}, -- Pick a bathroom for the scene.
+    entities = { -- Spawn these zombies in the chosen bathroom.
+        {kind = "zombie", count = 1, outfit = "Bathrobe"}, -- One in a bathrobe.
+        {kind = "zombie", count = 1, outfit = "Naked"}, -- One unclothed.
+    },
+    loot = {"BathTowel", "Soap2", "Bandage"}, -- Add these as story loot.
+    boards = 15, -- 15% chance to board eligible openings if enabled.
+})
+[/code]
+
+[h2]Building Lookup[/h2]
+
+Enable [b]Building Lookup (Recommended for Initial Decay)[/b] in the Performance sandbox settings to start building decay and survivor story rolls sooner. It is off by default and can run independently of [b]Decay on Chunk Load[/b].
+
+The server scans newly loaded chunks for buildings. BPLib batches discoveries over 500 ms, so a building that spans several chunks is queued once per batch. The scan adds work to chunk loading, and building jobs still follow the configured tick budget. If a building unloads partway through decay, a later chunk load can queue it again using the progress and survivor rolls already saved.
+
 [h2]Multiplayer troubleshooting for skipped houses[/h2]
 
 If a house looks normal in-game but never gets building decay or a survivor story, check the server startup log. Look for [b]TYL map warning[/b] or [b]skipping non-existent map folder[/b]. In Build 42.23.0-RC2+, a missing map folder in the server's map list can also stop other maps from loading their room information. Players can still see the house, while the server has no room data for it. Server Room data is necessary for queing decaying jobs for buildings.

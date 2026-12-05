@@ -211,6 +211,8 @@
  "Sandbox_TYL_optimizationRadius_tooltip": "Horizontal search radius in tiles for the Custom range. A radius of 0 pauses automatic decay.",
  "Sandbox_TYL_decayOnChunkLoad": "Decay on Chunk Load",
  "Sandbox_TYL_decayOnChunkLoad_tooltip": "Applies ground-level decay as the server loads chunks. Discovered upper floors are queued separately.",
+ "Sandbox_TYL_buildingLookup": "Building Lookup (Recommended for Initial Decay)",
+ "Sandbox_TYL_buildingLookup_tooltip": "Scans newly loaded chunks for buildings so the server can start building decay and survivor rolls sooner. Enable during initial server decay to convert buildings faster. The scan adds work to chunk loading. Building jobs still use the tick budget.",
  "Sandbox_TYL_chunkLoadBudgetMs": "Chunk-Load Decay Budget (ms)",
  "Sandbox_TYL_chunkLoadBudgetMs_tooltip": "Time shared by all synchronous chunk-load decay in one server frame. Set to 0 to disable that work. An in-progress step can finish after the deadline.",
  "Sandbox_TYL_tickBudgetMs": "Shared BPLib Tick Budget (ms)",

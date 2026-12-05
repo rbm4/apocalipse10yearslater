@@ -12,11 +12,17 @@ local TYL_InvalidateConfig = Data.TYL_InvalidateConfig
 local M = {}
 local RegionDecay = isServer() and require("Core/TYL_RegionDecay")
 local chunkLoadRegistered = false
+local buildingLookupEnabled = false
+local chunkDecayEnabled = false
 local regionDecayRegistered = false
+local serverStarted = false
 
 local function decayOnChunkLoad(chunk)
-    local handledBySweep = regionDecayRegistered and RegionDecay.TYL_HandlesLoadedSquare or nil
-    Sched.TYL_DecayOnChunkLoad(chunk, handledBySweep)
+    if buildingLookupEnabled then Sched.TYL_LookupLoadedBuildings(chunk) end
+    if chunkDecayEnabled then
+        local handledBySweep = regionDecayRegistered and RegionDecay.TYL_HandlesLoadedSquare or nil
+        Sched.TYL_DecayOnChunkLoad(chunk, handledBySweep, buildingLookupEnabled)
+    end
 end
 
 local function updateDecayRegistration()
@@ -26,7 +32,7 @@ local function updateDecayRegistration()
     local tickMs = tonumber(Opt.TYL_GetSandboxValue(sandbox, "TYL.tickBudgetMs", 20)) or 20
     Sched.TYL_SetBudgets(math.max(0, math.min(250, chunkLoadMs)), math.max(1, math.min(100, tickMs)))
 
-    if not RegionDecay or not Events.OnTickEvenPaused then return end
+    if not RegionDecay or not serverStarted or not Events.OnTickEvenPaused then return end
     local autoLoad = Opt.TYL_GetSandboxValue(sandbox, "TYL.autoLoadRegionsWhenEmpty", false) == true
     if autoLoad == true and not regionDecayRegistered then
         Events.OnTickEvenPaused.Add(RegionDecay.TYL_TickRegionDecay)
@@ -38,18 +44,25 @@ local function updateDecayRegistration()
     end
 
     if not Events.LoadChunk then return end
-    local enabled = Opt.TYL_GetSandboxValue(sandbox, "TYL.decayOnChunkLoad", true)
-    if enabled == chunkLoadRegistered then return end
+    buildingLookupEnabled = Opt.TYL_GetSandboxValue(sandbox, "TYL.buildingLookup", false) == true
+    Sched.TYL_SetBuildingLookupEnabled(buildingLookupEnabled)
 
-    if enabled then
-        Sched.TYL_ResetLoadDecayBudget()
-        Events.LoadChunk.Add(decayOnChunkLoad)
-        Events.OnTickEvenPaused.Add(Sched.TYL_ResetLoadDecayBudget)
-    else
-        Events.LoadChunk.Remove(decayOnChunkLoad)
-        Events.OnTickEvenPaused.Remove(Sched.TYL_ResetLoadDecayBudget)
+    local decay = Opt.TYL_GetSandboxValue(sandbox, "TYL.decayOnChunkLoad", true) == true
+    if decay ~= chunkDecayEnabled then
+        if decay then
+            Sched.TYL_ResetLoadDecayBudget()
+            Events.OnTickEvenPaused.Add(Sched.TYL_ResetLoadDecayBudget)
+        else
+            Events.OnTickEvenPaused.Remove(Sched.TYL_ResetLoadDecayBudget)
+        end
+        chunkDecayEnabled = decay
     end
-    chunkLoadRegistered = enabled
+
+    local enabled = buildingLookupEnabled or chunkDecayEnabled
+    if enabled ~= chunkLoadRegistered then
+        if enabled then Events.LoadChunk.Add(decayOnChunkLoad) else Events.LoadChunk.Remove(decayOnChunkLoad) end
+        chunkLoadRegistered = enabled
+    end
 end
 
 local function warnUnresolvedMaps()
@@ -79,7 +92,11 @@ if isServer() and Events.OnServerStarted then
 end
 if Events.OnServerStarted then
     Events.OnServerStarted.Add(TYL_WakeDecay)
-    Events.OnServerStarted.Add(updateDecayRegistration)
+    Events.OnServerStarted.Add(function()
+        -- The world loads saved safehouses after OnInitGlobalModData.
+        serverStarted = true
+        updateDecayRegistration()
+    end)
 end
 if Events.OnGameStart then
     Events.OnGameStart.Add(TYL_WakeDecay)

@@ -1002,9 +1002,11 @@ end
 
 local function protectBuildingOpening(obj, cfg)
     local state = TYL_C.decayWork
-    if not state or not (state.survivor or state.protectExteriorOpening) then return false end
     if not U.TYL_InstanceOf(obj, "IsoWindow") and not U.TYL_InstanceOf(obj, "IsoDoor") then return false end
-    return state.survivor or state.protectExteriorOpening(obj, cfg, state)
+    local opposite = obj:getOppositeSquare()
+    if opposite and U.TYL_IsClaimedAt(opposite:getX(), opposite:getY()) then return true end
+    return state and (state.survivor or state.protectExteriorOpening
+        and state.protectExteriorOpening(obj, cfg, state))
 end
 
 local function TYL_ProcessSquareDamagedObjects(square, cfg, px, py, pz)
