@@ -194,6 +194,109 @@ end
 
 local openingOffsets = {{0, -1}, {1, 0}, {0, 1}, {-1, 0}}
 
+local function closeDoor(door, state)
+    if not door:IsOpen() or door:isDestroyed() or door:isBarricaded() then return end
+    local owner = door:getSquare()
+    local opposite = door:getOppositeSquare()
+    if not opposite then return "square_unloaded" end
+    local edits = {[owner] = true, [opposite] = true}
+    local doubleIndex = IsoDoor.getDoubleDoorIndex(door)
+    local garage = IsoDoor.getGarageDoorIndex(door) >= 0
+    if doubleIndex >= 0 then
+        local north = door:isNorth()
+        local outer = doubleIndex >= 3 and 3 or 0
+        local inner = (doubleIndex == 2 or doubleIndex == 3) and 1 or 0
+        local x = owner:getX() - (north and outer or inner)
+        local y = owner:getY() - (north and inner or -outer)
+        local z = owner:getZ()
+        for i = 1, 4 do
+            local side = i >= 3 and 3 or 0
+            local swing = (i == 2 or i == 3) and 1 or 0
+            if not C.cell:getGridSquare(x + (north and side or swing), y + (north and swing or -side), z) then
+                return "square_unloaded"
+            end
+            local part = IsoDoor.getDoubleDoorObject(door, i)
+            if part then
+                if not part:IsOpen() or part:isBarricaded() then return end
+                local from = part:getSquare()
+                edits[from] = true
+                if i == 2 or i == 3 then
+                    -- The inner panels move diagonally when the door closes.
+                    local side = i == 2 and 1 or -1
+                    local dx = north and side or -1
+                    local dy = north and -1 or -side
+                    local to = C.cell:getGridSquare(from:getX() + dx, from:getY() + dy, from:getZ())
+                    if not to then return "square_unloaded" end
+                    edits[to] = true
+                end
+            end
+        end
+    elseif garage then
+        if not U.TYL_InstanceOf(door, "IsoDoor") then return end
+        for i = 0, door:getRenderEffectObjectCount() - 1 do
+            local part = door:getRenderEffectObjectByIndex(i)
+            if not part or not part:IsOpen() or part:isBarricaded() then return end
+            edits[part:getSquare()] = true
+        end
+    end
+
+    for target in pairs(edits) do
+        local x, y, z = target:getX(), target:getY(), target:getZ()
+        local building = state.definitionAt(target)
+        if (building and building ~= state.building) or U.TYL_IsClaimedAt(x, y) then return end
+    end
+    state.doorEditSquares = edits
+    local canEdit = true
+    for target in pairs(edits) do
+        if not U.TYL_CanEditAt(target:getX(), target:getY(), target:getZ()) then
+            canEdit = false
+            break
+        end
+    end
+    state.doorEditSquares = nil
+    if not canEdit then return "near_player" end
+    for target in pairs(edits) do NativeSync.flushSquare(target) end
+    if doubleIndex >= 0 then
+        if IsoDoor.isDoubleDoorObstructed(door) then return end
+        IsoDoor.toggleDoubleDoor(door, true)
+    elseif garage then
+        IsoDoor.toggleGarageDoor(door, true)
+    else
+        door:ToggleDoorSilent()
+        if door:IsOpen() then return end
+        owner:RecalcProperties()
+        owner:RecalcAllWithNeighbours(true)
+        door:sync()
+    end
+    for target in pairs(edits) do
+        local chunk = target:getChunk()
+        if chunk then chunk:flagForHotSave() end
+        U.TYL_MarkEditedAt(target:getX(), target:getY(), target:getZ())
+    end
+end
+
+local function closeHouseDoors(square, state)
+    local objects = square:getObjects()
+    for i = objects:size() - 1, 0, -1 do
+        local door = objects:get(i)
+        if U.TYL_InstanceOf(door, "IsoDoor") or U.TYL_InstanceOf(door, "IsoThumpable") and door:isDoor() then
+            local retry = closeDoor(door, state)
+            if retry then return retry end
+        end
+    end
+    -- A door's tile can be outside the room that owns the doorway.
+    for _, offset in ipairs(openingOffsets) do
+        local nextSquare = C.cell:getGridSquare(state.x + offset[1], state.y + offset[2], state.z)
+        if nextSquare then
+            local door = square:getDoorTo(nextSquare)
+            if door and door:getSquare() == nextSquare then
+                local retry = closeDoor(door, state)
+                if retry then return retry end
+            end
+        end
+    end
+end
+
 local function boardExteriorWindow(window, owner, outside, state)
     if not outside then return "square_unloaded" end
     if state.definitionAt(outside) or window:isBarricaded() then return end
@@ -218,6 +321,10 @@ end
 
 function M.houseStep(square, cfg, state, overBudget)
     if overBudget() then return false end
+    if not state.house.doorsDone and not cfg.viewpointCompatibility then
+        local retry = closeHouseDoors(square, state)
+        if retry then return retry end
+    end
     local objects = square:getObjects()
     if state.house.added < state.house.goal then
         Loot.stock(objects, state.roomName, state.house)

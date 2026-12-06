@@ -203,6 +203,15 @@ end
 
 local TYL_BarUsableMemo = {}
 
+local function TYL_BarSpriteUsable(name)
+    if type(getSprite) ~= "function" then return true end
+    local sprite = getSprite(name)
+    if not sprite then return false end
+    local props = sprite:getProperties()
+    -- Standing zombies treat low hoppable sprites as climbable fences.
+    return not props:has(IsoFlagType.HoppableN) and not props:has(IsoFlagType.HoppableW)
+end
+
 local function TYL_BarPoolUsable(pool, north)
     local memo = TYL_BarUsableMemo[pool]
 
@@ -228,9 +237,7 @@ local function TYL_BarPoolUsable(pool, north)
         for i = 1, #pool do
             local candidate = pool[i][index] or pool[i][1]
 
-            local ok, result = pcall(getSprite, candidate)
-
-            if ok and result then
+            if TYL_BarSpriteUsable(candidate) then
                 cached = true
                 break
             end
@@ -429,10 +436,8 @@ local function TYL_BarOpening(obj, name)
 
     local north = true
 
-    if obj.getNorth then
-        pcall(function()
-            north = obj:getNorth() and true or false
-        end)
+    if obj.isNorth then
+        north = obj:isNorth()
     end
 
     return { north = north }
@@ -585,30 +590,11 @@ local function TYL_BarPickSprite(pool, x, y, north)
 
     local sprite = entry[index] or entry[1]
 
-    if type(getSprite) == "function" then
-        local ok, result = pcall(getSprite, sprite)
-
-        if not (ok and result) then
-            sprite = nil
-
-            for _, e in ipairs(pool) do
-                local candidate = e[index] or e[1]
-
-                local ok2, result2 = pcall(getSprite, candidate)
-
-                if ok2 and result2 then
-                    sprite = candidate
-                    break
-                end
-            end
-
-            if not sprite then
-                sprite = entry[index] or entry[1]
-            end
-        end
+    if TYL_BarSpriteUsable(sprite) then return sprite end
+    for _, e in ipairs(pool) do
+        local candidate = e[index] or e[1]
+        if TYL_BarSpriteUsable(candidate) then return candidate end
     end
-
-    return sprite
 end
 
 local function TYL_BarPlace(square, sprite, north, px, py, pz)
@@ -638,7 +624,7 @@ local function TYL_BarPlace(square, sprite, north, px, py, pz)
         north = north,
         IsThumpable = true,
         CanPassThrough = false,
-        BlockAllTheSquare = true,
+        BlockAllTheSquare = false,
         MaxHealth = 500,
         Health = 500,
         ThumpDmg = 5,
@@ -669,17 +655,10 @@ local function TYL_BarPlace(square, sprite, north, px, py, pz)
         return false, err or "creation failed"
     end
 
-    if obj.setNorth then
-        pcall(function()
-            obj:setNorth(north)
-        end)
-    end
-
-    if obj.setIsThumpable then
-        pcall(function()
-            obj:setIsThumpable(true)
-        end)
-    end
+    obj:setIsThumpable(true)
+    obj:setCanPassThrough(false)
+    -- The opening can mask a full-square object in the zombie collision check.
+    obj:setBlockAllTheSquare(false)
 
     if obj.setMaxHealth then
         pcall(function()
@@ -690,18 +669,6 @@ local function TYL_BarPlace(square, sprite, north, px, py, pz)
     if obj.setHealth then
         pcall(function()
             obj:setHealth(500)
-        end)
-    end
-
-    if obj.setCanPassThrough then
-        pcall(function()
-            obj:setCanPassThrough(false)
-        end)
-    end
-
-    if obj.setBlockAllTheSquare then
-        pcall(function()
-            obj:setBlockAllTheSquare(true)
         end)
     end
 

@@ -2,29 +2,14 @@
 
 [h2]THIS MOD WILL PERMANENTLY CHANGE YOUR SAVE AND DOES NOT COVER RESTORATIONS, PLEASE USE WITH CARE[/h2]
 
-A UN UNOFICIAL version of the 10 Years later mod, this is a fork focused on gradual, server-authoritative world decay. Vegetation and wear build up over time around online players, with eligibility and line of sight checked before each job stage.
+An ApocalipseBR fork of 10 Years Later for Project Zomboid Build 42 multiplayer. Vegetation and wear spread gradually around online players. The server checks eligibility and line of sight before each stage. Decay is slower than in the original because the server spreads the work across ticks.
 
-The Unoficial 10 years later for B42 doesn't work for multiplayer and still suffers from the same performance issues as the original did, this version verifiably doesn't stutter, doesn't cause server stalls, but that  doesn't come for free, it works way slower than the original.
-
-[h2]Main changes: Two entry point for automatic decay[/h2]
+[h2]How automatic decay works[/h2]
 [list]
-[*]Scan players by using callback pattern: OnTick until finding a player online, a then job is queued to the BPLib, it runs until it reaches it's time budget, then it yields by queing a new callback, it continues this through many ticks until it completes and requeue a Seed lookup again.
-[*]OnChunkLoad does decay work every single chunk load for a cell, up to 100ms, shared to all chunks on that tick.
-[/list]
-[h2]What changed in the architecture[/h2]
-
-Limits the onTick work to 20ms, and onChunkLoad work to 100ms.
-
-[list]
-[*]Refactored the mod from the ground-up, removed 100% of the code that used to cause performance issues
-[*]The mod now scans for "seed" squares near players, on the server-side only, and mutates the area while syncing to the clients with engine-native method calls along the way. No custom command involved.
-[*]Refactored the mod's Scheduler to use "ApocalipseBR Best Practices library" which enables the progress from a job to be interrupted and resumed based on a time budget. Never again causing server and client side stalls or FPS issues.
-[*]Subscribe to "onChunkLoad" event hook and works until it reaches 100ms of decaying work done, at 100ms the decaying job yields, and the chunk loads. Each new Cell allows 100ms time budget for decaying work to happen. Decaying during ChunkLoad doesn't trigger sync, as the chunk is being loaded to the server to be served to the players. Mutations during this load don't need sync because they write directly into the bytes that reach the network transmission for that chunk.
-[*]During normal server runtime, through a series of callback patterns (not with constant onTick subscription), the mod select a "seed" square near a player and starts decaying its surroundings
-[*]It uses a smart algorithm that only looks for square seeds in Z=0. When it enconters a building, it queues a separate building work for that building.
-[*]OnTick work done inside the "best practices library" is limited to 20ms, when the decaying work reaches 20ms spent on a job inside a server tick, it yields at the next checkpoint and frees the server simulation to finish the next tick.
-[*]Buildings have separate jobs, specifically because we are avoiding scanning all the Z levels that are not in buildings to avoid having 1 square in a cell be Z=16 and have the algorithm scan all levels 1-16 for all the 8x8 chunks in the 64x64 amount of squares
-[*]Does not subscribe to any event in the client-side, does not repair old versions of the mod, doesn't do client-side work, the entire client-side work is based on receiving the sync and render of the added assets
+[*]During server ticks, ApocalipseBR Best Practices Library (BPLib) callbacks look for eligible seed squares near online players on ground level. Jobs target a 20 ms tick budget and pause at checkpoints so work can resume on later ticks.
+[*]With Decay on Chunk Load enabled, newly loaded chunks share a 100 ms budget per tick. Changes made during loading reach clients as part of the chunk data.
+[*]Buildings get separate jobs when encountered, so upper floors are scanned only where buildings exist.
+[*]The server applies all changes and uses the game's native sync during normal play. Clients render the changes without running local decay jobs.
 [/list]
 
 [h2]New Features[/h2]

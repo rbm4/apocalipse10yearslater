@@ -239,6 +239,7 @@ function M.new(owner, now, count, decaySquare)
                     if job.house and not job.housePartial then
                         job.house.done = true
                         job.house.lootDone = true
+                        if not cfg.viewpointCompatibility then job.house.doorsDone = true end
                         job.house.squares = nil
                     end
                     if encounter and not job.storyPartial then
@@ -344,7 +345,12 @@ function M.new(owner, now, count, decaySquare)
             if record then
                 record.house = record.house or {goal = ZombRand(1, 4), added = 0, squares = {}}
                 local house = record.house
-                if not house.done or (not house.lootDone and house.added < house.goal) then
+                local doorsPending = not house.doorsDone and not cfg.viewpointCompatibility
+                if doorsPending and not house.doorsStarted then
+                    house.doorsStarted = true
+                    house.squares = {}
+                end
+                if not house.done or doorsPending or (not house.lootDone and house.added < house.goal) then
                     house.squares = house.squares or {}
                     job.house = house
                     -- Older passes skipped looted containers. Apply only the remaining bonus.

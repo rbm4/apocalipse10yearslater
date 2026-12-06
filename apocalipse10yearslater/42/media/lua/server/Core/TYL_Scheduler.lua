@@ -339,9 +339,10 @@ local function decaySquare(state, cfg, overBudget, ruleStep, building)
         if not building then
             if targetBuilding then return false end
         elseif targetBuilding ~= building then
-            -- An exterior board may attach to the other side of this opening.
+            -- Exterior boards and linked door panels can extend beyond the room tile.
             local adjacentExterior = storyPhase and not targetBuilding and targetZ == z
-                and math.abs(targetX - x) + math.abs(targetY - y) == 1
+                and (math.abs(targetX - x) + math.abs(targetY - y) == 1
+                    or state.doorEditSquares and state.doorEditSquares[live])
             if not adjacentExterior then return false end
         end
         return not isNearPlayer(targetX, targetY, distance)
