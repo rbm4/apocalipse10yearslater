@@ -365,7 +365,8 @@ local function decaySquare(state, cfg, overBudget, ruleStep, building)
 
     C.lastGenMs = U.TYL_NowMs() - started
     if stageEdits then recordStage(state, stageEdits, C.lastGenMs) end
-    if state.unloaded or C.cell:getGridSquare(x, y, z) ~= square then return "square_unloaded" end
+    state.targetUnloaded = C.cell:getGridSquare(x, y, z) ~= square
+    if state.unloaded or state.targetUnloaded then return "square_unloaded" end
     if not ok then
         countTrace("jobExit.error")
         print("TYL: decay checkpoint failed: " .. tostring(finished))
@@ -439,6 +440,12 @@ local function runAdminDecay(patch, overBudget)
     print(string.format("TYL: admin decay at %d,%d,%d processed %d of %d squares, handled by building decay=%d",
         patch.x, patch.y, patch.z, patch.completed, #PATCH_OFFSETS, patch.buildingTiles))
     return finishJob("adminPatchesCompleted")
+end
+
+function M.TYL_ClearBuildingRollCache(player)
+    if not C.gmdReady or not liveAdmin(player) then return end
+    buildings.clearRollCache()
+    print(string.format("TYL: %s cleared the survivor building roll cache", player:getUsername()))
 end
 
 function M.TYL_QueueAdminDecay(player, args)

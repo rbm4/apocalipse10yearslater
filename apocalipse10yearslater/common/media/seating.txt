@@ -1,0 +1,51 @@
+seating
+{
+    VERSION = 3,
+
+    /* TYL_ObjectDecay maps furniture_seating_indoor_01_60 through _63 to
+       these overgrown chair sprites with the original orientation and tile index. */
+    tileset
+    {
+        name = furniture_seating_indoor_overgrown_01_Simon_MD,
+
+        tile
+        {
+            xy = 4 7,
+            position
+            {
+                id = S,
+                translate = 709 907 1092,
+            }
+        }
+
+        tile
+        {
+            xy = 5 7,
+            position
+            {
+                id = E,
+                translate = 1186 895 668,
+            }
+        }
+
+        tile
+        {
+            xy = 6 7,
+            position
+            {
+                id = N,
+                translate = 354 927 -319,
+            }
+        }
+
+        tile
+        {
+            xy = 7 7,
+            position
+            {
+                id = W,
+                translate = -471 886 -31,
+            }
+        }
+    }
+}

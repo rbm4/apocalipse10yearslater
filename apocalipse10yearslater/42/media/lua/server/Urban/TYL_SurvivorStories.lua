@@ -116,7 +116,7 @@ local function placeOccupant(square, state, key)
     end
 end
 
-local function addLoot(objects, record, loot)
+local function addLoot(square, state, objects, record, loot)
     if record.lootComplete then return end
     for i = 0, objects:size() - 1 do
         local obj = objects:get(i)
@@ -126,7 +126,8 @@ local function addLoot(objects, record, loot)
                 for itemIndex, itemType in ipairs(loot) do
                     local slot = tostring(itemIndex)
                     if not record.lootAdded[slot] then
-                        local item = container:AddItem("Base." .. itemType)
+                        local item, retry = Loot.addToContainer(square, state, obj, container, "Base." .. itemType)
+                        if retry then return retry end
                         if item then
                             record.lootAdded[slot] = true
                             if isServer() then pcall(sendAddItemToContainer, container, item) end
@@ -172,6 +173,12 @@ local function closeAndLock(obj, owner)
     end
 end
 
+local function isHouseBarricadeOpening(obj, cfg)
+    return U.TYL_InstanceOf(obj, "IsoWindow")
+        or (cfg.forceSurvivorBarricades and U.TYL_InstanceOf(obj, "IsoDoor")
+            and IsoDoor.getDoubleDoorIndex(obj) < 0 and IsoDoor.getGarageDoorIndex(obj) < 0)
+end
+
 local function reinforceOpening(obj, owner, opposite, cfg, state, story)
     if not opposite then return "square_unloaded" end
     if not isScopeBoundary(opposite, state) or obj:isDestroyed() then return end
@@ -179,6 +186,9 @@ local function reinforceOpening(obj, owner, opposite, cfg, state, story)
     if U.TYL_IsClaimedAt(x, y) then return end
     if obj:hasModData() and obj:getModData()[OPENING_TAG] == story.id then return end
     if not U.TYL_CanEditAt(x, y, z) then return "near_player" end
+    if cfg.forceSurvivorBarricades and not state.definitionAt(opposite) and isHouseBarricadeOpening(obj, cfg) then
+        return
+    end
     local roll = U.TYL_Hash2D(state.x, state.y, 6511 + state.z * 31) * 100
     if roll < (story.boards or 0) then
         if cfg.barricadePercentage > 0 then
@@ -187,7 +197,11 @@ local function reinforceOpening(obj, owner, opposite, cfg, state, story)
         end
     elseif roll < (story.boards or 0) + (story.junk or 0) then
         closeAndLock(obj, owner)
-        Bar.TYL_ProcessSquareBarricades(owner, cfg, owner:getX(), owner:getY(), owner:getZ(), obj)
+        if cfg.zombiesThumpConstruction then
+            Bar.TYL_ProcessSquareBarricades(owner, cfg, owner:getX(), owner:getY(), owner:getZ(), obj)
+        else
+            Interior.TYL_ProcessBarricade(owner, obj, cfg, cfg.forceSurvivorBarricades)
+        end
     end
     obj:getModData()[OPENING_TAG] = story.id
 end
@@ -297,17 +311,23 @@ local function closeHouseDoors(square, state)
     end
 end
 
-local function boardExteriorWindow(window, owner, outside, state)
+local function barricadeExteriorOpening(opening, owner, outside, cfg, state)
     if not outside then return "square_unloaded" end
-    if state.definitionAt(outside) or window:isBarricaded() then return end
+    if state.definitionAt(outside) or opening:isDestroyed()
+        or not opening:isBarricadeAllowed() or opening:isBarricaded() then return end
+    if not cfg.forceSurvivorBarricades
+        and U.TYL_Hash2D(owner:getX(), owner:getY(), 4919 + state.z * 31) * 100 >= cfg.barricadePercentage then return end
     local x, y, z = outside:getX(), outside:getY(), outside:getZ()
     if U.TYL_IsClaimedAt(x, y) then return end
-    if not U.TYL_CanEditAt(x, y, z) then return "near_player" end
+    if not U.TYL_CanEditAt(x, y, z)
+        or not U.TYL_CanEditAt(owner:getX(), owner:getY(), owner:getZ()) then return "near_player" end
 
-    closeAndLock(window, owner)
+    closeAndLock(opening, owner)
+    if opening:IsOpen() then return end
+    if cfg.forceSurvivorBarricades and Bar.placeSurvivorBarricade(owner, opening, cfg) then return end
     NativeSync.flushSquare(owner)
     if outside ~= owner then NativeSync.flushSquare(outside) end
-    local barricade = IsoBarricade.AddBarricadeToObject(window, outside ~= owner)
+    local barricade = IsoBarricade.AddBarricadeToObject(opening, outside ~= owner)
     if not barricade then return "mutation_failed" end
 
     if U.TYL_Hash2D(owner:getX(), owner:getY(), 4817 + state.z * 31) < 0.25 then
@@ -327,23 +347,34 @@ function M.houseStep(square, cfg, state, overBudget)
     end
     local objects = square:getObjects()
     if state.house.added < state.house.goal then
-        Loot.stock(objects, state.roomName, state.house)
+        local retry = Loot.stock(square, state)
+        if retry then return retry end
     end
-    if not state.houseLootOnly and cfg.optimization.barricades and not cfg.viewpointCompatibility then
+    if (state.houseBarricades and cfg.forceSurvivorBarricades) or (not state.houseLootOnly and cfg.optimization.barricades
+        and not cfg.viewpointCompatibility) then
         for i = objects:size() - 1, 0, -1 do
-            local window = objects:get(i)
-            if U.TYL_InstanceOf(window, "IsoWindow") then
-                local retry = boardExteriorWindow(window, square, window:getOppositeSquare(), state)
+            local opening = objects:get(i)
+            if isHouseBarricadeOpening(opening, cfg) then
+                local retry = barricadeExteriorOpening(opening, square, opening:getOppositeSquare(), cfg, state)
                 if retry then return retry end
             end
         end
         for _, offset in ipairs(openingOffsets) do
-            local outside = C.cell:getGridSquare(state.x + offset[1], state.y + offset[2], state.z)
+            local x, y = state.x + offset[1], state.y + offset[2]
+            local outside = C.cell:getGridSquare(x, y, state.z)
+            if not outside and not C.cell:getChunkForGridSquare(x, y, 0) then return "square_unloaded" end
             if outside and not state.definitionAt(outside) then
                 local window = square:getWindowTo(outside)
                 if window and window:getSquare() == outside then
-                    local retry = boardExteriorWindow(window, outside, outside, state)
+                    local retry = barricadeExteriorOpening(window, outside, outside, cfg, state)
                     if retry then return retry end
+                end
+                if cfg.forceSurvivorBarricades then
+                    local door = square:getDoorTo(outside)
+                    if door and door:getSquare() == outside and isHouseBarricadeOpening(door, cfg) then
+                        local retry = barricadeExteriorOpening(door, outside, outside, cfg, state)
+                        if retry then return retry end
+                    end
                 end
             end
         end
@@ -400,7 +431,8 @@ function M.step(square, cfg, state, overBudget)
     if overBudget() then return false end
     local objects = square:getObjects()
     if state.storyStage == "loot" then
-        addLoot(objects, record, story.loot)
+        local retry = addLoot(square, state, objects, record, story.loot)
+        if retry then return retry end
         state.storyStage = "opening"
     end
     if overBudget() then return false end

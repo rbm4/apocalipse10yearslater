@@ -911,7 +911,10 @@ local function legacyOptions(sandbox, optimization)
         barricadePercentage = TYL_GetSandboxValue(sandbox, "TYL.barricadePercentage", 60),
         graffitiPercentage = TYL_GetSandboxValue(sandbox, "TYL.graffitiPercentage", 3),
         survivorBuildingPercentage = TYL_GetSandboxValue(sandbox, "TYL.survivorBuildingPercentage", 5),
+        buildingDecayQueueLimit = TYL_GetSandboxValue(sandbox, "TYL.buildingDecayQueueLimit", 12),
         survivorBuildingInterval = TYL_GetSandboxValue(sandbox, "TYL.survivorBuildingInterval", 0),
+        forceSurvivorBarricades = TYL_GetSandboxValue(sandbox, "TYL.forceSurvivorBarricades", true),
+        zombiesThumpConstruction = TYL_GetSandboxValue(sandbox, "ZombieLore.ThumpOnConstruction", true),
         aging = {
             vehicles = TYL_GetSandboxValue(sandbox, "TYL.vehicleAgingMultiplier", 1),
             containers = TYL_GetSandboxValue(sandbox, "TYL.containerAgingMultiplier", 1),
@@ -1431,6 +1434,7 @@ local function TYL_GetConfig()
     cfg.barricadedHousePercentage = clamp(cfg.barricadedHousePercentage, 0, 100, 25)
     cfg.graffitiPercentage = clamp(cfg.graffitiPercentage, 0, 100, 3)
     cfg.survivorBuildingPercentage = clamp(cfg.survivorBuildingPercentage, 0, 100, 5)
+    cfg.buildingDecayQueueLimit = math.floor(clamp(cfg.buildingDecayQueueLimit, 1, 64, 12))
     cfg.survivorBuildingInterval = math.floor(clamp(cfg.survivorBuildingInterval, 0, 1000, 0))
     for _, name in ipairs({"vehicles", "containers", "ground", "generators"}) do
         cfg.aging[name] = clamp(cfg.aging[name], 0, 10, 1)

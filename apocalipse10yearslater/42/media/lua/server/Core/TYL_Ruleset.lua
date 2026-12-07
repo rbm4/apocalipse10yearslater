@@ -1248,7 +1248,8 @@ function M.TYL_DecayStep(square, cfg, state, overBudget)
     local lighterDecay = state.survivor and TYL_C.decayWork == state
         and U.TYL_Hash2D(x, y, 8783 + z * 131 + step * 17) >= 0.5
     local disabled = skipAnimals or lighterDecay
-        or (stage[1] == "barricades" and (not cfg.optimization.barricades or cfg.viewpointCompatibility))
+        or (stage[1] == "barricades" and (not cfg.optimization.barricades or cfg.viewpointCompatibility
+            or (state.survivor and cfg.forceSurvivorBarricades)))
         or (stage[1] == "overgrowth" and (not cfg.optimization.overgrowth or cfg.viewpointCompatibility))
     local succeeded, outcome = true, nil
     if not disabled then

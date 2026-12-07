@@ -7,7 +7,6 @@ local Stories = require("Urban/TYL_SurvivorStories")
 local StoryCatalog = require("Urban/TYL_SurvivorStoryCatalog")
 
 local M = {}
-local MAX_QUEUED = 4
 local RECENT_CAPACITY = 128
 local RETRY_MS = 10000
 local COMPLETE_MS = 60000
@@ -15,6 +14,10 @@ local PROGRESS_MS = 5000
 local CHUNK_WIDTH = 8
 local LOOKUP_DELAY_MS = 500
 local LOOKUP_BATCH_SIZE = 16
+
+local function chunkKeyAt(x, y)
+    return (x - x % CHUNK_WIDTH) .. ":" .. (y - y % CHUNK_WIDTH)
+end
 
 -- Building-specific rules can use state.building and state.survivor.
 local function decayBuildingSquare(square, cfg, state, overBudget)
@@ -90,7 +93,7 @@ function M.new(owner, now, count, decaySquare)
         scheduleProgress(cfg)
     end
 
-    local function finish(job, partial, cfg)
+    local function finish(job, partial, cfg, stopReason)
         recentSlot = recentSlot % RECENT_CAPACITY + 1
         local evicted = recentOrder[recentSlot]
         if evicted and recent[evicted.id] == evicted then recent[evicted.id] = nil end
@@ -104,7 +107,7 @@ function M.new(owner, now, count, decaySquare)
             for reason, amount in pairs(job.decisions) do decisions[#decisions + 1] = reason .. "=" .. amount end
             table.sort(decisions)
             print(string.format("TYL: building %s %s ticket=%d survivor=%s story=%s tiles=%d storyTiles=%d unloadedSpans=%d deferredTiles=%d%s",
-                job.id, partial and "will retry" or "finished", job.ticket.sequence, tostring(job.survivor),
+                job.id, stopReason or (partial and "will retry" or "finished"), job.ticket.sequence, tostring(job.survivor),
                 story, job.tiles, job.storyTiles, job.unloadedSpans, job.deferredTiles,
                 #decisions > 0 and (" decisions=" .. table.concat(decisions, ",")) or ""))
         end
@@ -131,12 +134,17 @@ function M.new(owner, now, count, decaySquare)
         local chunkX = job.x - job.x % CHUNK_WIDTH
         local chunkY = job.y - job.y % CHUNK_WIDTH
         local chunkKey = chunkX .. ":" .. chunkY
+        if survivors and job.retainedChunks and job.retainedChunks[chunkKey] then
+            job.x = chunkX + CHUNK_WIDTH
+            return
+        end
         local loaded = loadedChunks[chunkKey]
         if loaded == nil then
             loaded = C.cell:getChunkForGridSquare(chunkX, chunkY, 0) ~= nil
             loadedChunks[chunkKey] = loaded
         end
         if not loaded then
+            if job.loadedChunks[chunkKey] then return "chunk_unloaded" end
             job.partial, job.target = true, nil
             if not border then
                 if bounds.storyArea then job.storyPartial = true end
@@ -147,20 +155,35 @@ function M.new(owner, now, count, decaySquare)
             return
         end
 
+        job.loadedChunks[chunkKey] = true
+        if not border and not job.seenChunks[chunkKey] then
+            job.seenChunks[chunkKey] = true
+            SurvivorBuildings.seenChunk(job.id, chunkKey)
+        end
         local state = job.target
         if not state then
             state = {x = job.x, y = job.y, z = bounds.z, building = job.building,
                 buildingExtension = border, survivor = job.survivor, edited = {},
                 ticket = job.ticket, encounter = encounter, definitionAt = M.definitionAt,
                 storyRoom = bounds.storyRoom, zombieTileBlocked = result == "furniture",
-                house = job.house, houseLootOnly = job.houseLootOnly, roomName = bounds.roomName,
+                house = job.house, houseLootOnly = job.houseLootOnly, houseBarricades = job.houseBarricades,
+                roomName = bounds.roomName,
                 housePhase = housePending, storyPhase = survivors and not housePending}
             job.target = state
+        end
+        if survivors then
+            local record = job.record
+            record.appliedChunks = record.appliedChunks or {}
+            record.appliedChunks[chunkKey] = true
         end
         local rule = state.housePhase and Stories.houseStep
             or (state.storyPhase and Stories.step or decayBuildingSquare)
         local done, reason = decaySquare(state, cfg, overBudget, rule, job.building)
         if not done then return end
+        if done == "square_unloaded" and (state.targetUnloaded
+            or not C.cell:getChunkForGridSquare(chunkX, chunkY, 0)) then
+            return "chunk_unloaded"
+        end
 
         local decision = reason or (done ~= true and done) or (state.roadDeferred and "road_deferred")
         if cfg.decayDebug.buildings and decision then
@@ -205,6 +228,11 @@ function M.new(owner, now, count, decaySquare)
         end
     end
 
+    local function stopUnloaded(job, cfg)
+        count("buildingJobsStoppedUnloaded")
+        return finish(job, true, cfg, "stopped after unload")
+    end
+
     local function run(job, overBudget)
         local cfg = Data.TYL_GetConfig()
         if SurvivorBuildings.isClaimed(job.building) then
@@ -221,6 +249,10 @@ function M.new(owner, now, count, decaySquare)
                     job.id, job.ticket.sequence))
             end
             return finish(job, true, cfg)
+        end
+
+        if not C.cell:getChunkForGridSquare(job.originX, job.originY, 0) then
+            return stopUnloaded(job, cfg)
         end
 
         job.started = true
@@ -240,6 +272,8 @@ function M.new(owner, now, count, decaySquare)
                         job.house.done = true
                         job.house.lootDone = true
                         if not cfg.viewpointCompatibility then job.house.doorsDone = true end
+                        if job.houseBarricades and cfg.forceSurvivorBarricades then job.house.forcedBarricadesDone = true end
+                        job.house.forcedBarricadesStarted = nil
                         job.house.squares = nil
                     end
                     if encounter and not job.storyPartial then
@@ -281,7 +315,9 @@ function M.new(owner, now, count, decaySquare)
                             job.roof, job.rect = nil, job.rect + 1
                         end
                     else
-                        processTile(job, cfg, overBudget, loadedChunks)
+                        if processTile(job, cfg, overBudget, loadedChunks) == "chunk_unloaded" then
+                            return stopUnloaded(job, cfg)
+                        end
                         if job.x >= bounds.x2 then job.x, job.y = bounds.x, job.y + 1 end
                     end
                 end
@@ -291,7 +327,20 @@ function M.new(owner, now, count, decaySquare)
         return false
     end
 
-    local function discover(square, cfg, adminProbe, building)
+    local function countActiveJobs()
+        local pending = 0
+        for id, job in pairs(queued) do
+            local status = job.ticket.status
+            if status == "pending" or status == "running" then
+                pending = pending + 1
+            else
+                queued[id] = nil
+            end
+        end
+        return pending
+    end
+
+    local function discover(square, cfg, adminProbe, building, pending)
         local source
         if not building then building, source = M.definitionAt(square) end
         local id = building and building:getIDString()
@@ -311,27 +360,25 @@ function M.new(owner, now, count, decaySquare)
             count("survivorBuildingsRolled")
             if survivor then count("survivorBuildingsMarked") end
         end
+        SurvivorBuildings.seenChunk(id, chunkKeyAt(square:getX(), square:getY()))
         local last = recent[id]
         if last and last.untilMs > now() then
             logSkip(cfg, id, square, "recent_pass")
             return true, survivor, last.partial and last.untilMs
         end
 
-        local pending = 0
-        for key, job in pairs(queued) do
-            local status = job.ticket.status
-            if status == "pending" or status == "running" then
-                pending = pending + 1
-            else
-                queued[key] = nil
-            end
+        pending = pending or countActiveJobs()
+        if queued[id] then
+            logSkip(cfg, id, square, "already_queued")
+            return true, survivor
         end
-        if queued[id] or pending >= MAX_QUEUED then
-            logSkip(cfg, id, square, queued[id] and "already_queued" or "building_queue_full")
+        if pending >= cfg.buildingDecayQueueLimit then
+            logSkip(cfg, id, square, "building_queue_full")
             return true, survivor, now() + LOOKUP_DELAY_MS
         end
         local job = {id = id, building = building, survivor = survivor, phase = "rooms", room = 0, rect = 0,
-            decayResults = {}, borderSeen = {},
+            originX = square:getX(), originY = square:getY(), loadedChunks = {},
+            decayResults = {}, borderSeen = {}, seenChunks = {}, retainedChunks = SurvivorBuildings.retainedChunks(id),
             tiles = 0, storyTiles = 0, unloadedSpans = 0, deferredTiles = 0, decisions = {}}
         local storyStatus = "none"
         if survivor then
@@ -343,6 +390,7 @@ function M.new(owner, now, count, decaySquare)
                 end
             end
             if record then
+                job.record = record
                 record.house = record.house or {goal = ZombRand(1, 4), added = 0, squares = {}}
                 local house = record.house
                 local doorsPending = not house.doorsDone and not cfg.viewpointCompatibility
@@ -350,10 +398,16 @@ function M.new(owner, now, count, decaySquare)
                     house.doorsStarted = true
                     house.squares = {}
                 end
-                if not house.done or doorsPending or (not house.lootDone and house.added < house.goal) then
+                local barricadesPending = cfg.forceSurvivorBarricades and not house.forcedBarricadesDone
+                if barricadesPending and not house.forcedBarricadesStarted then
+                    house.forcedBarricadesStarted = true
+                    house.squares = {}
+                end
+                if not house.done or doorsPending or barricadesPending or (not house.lootDone and house.added < house.goal) then
                     house.squares = house.squares or {}
                     job.house = house
-                    -- Older passes skipped looted containers. Apply only the remaining bonus.
+                    job.houseBarricades = barricadesPending
+                    -- Completed house passes only need pending door, loot, or barricade work.
                     job.houseLootOnly = house.done
                 end
             end
@@ -390,7 +444,7 @@ function M.new(owner, now, count, decaySquare)
     local publishLookup
 
     local function scheduleLookup()
-        if lookupEnabled and lookupHead <= lookupTail
+        if lookupHead <= lookupTail
             and (not lookupTicket or lookupTicket.status ~= "pending") then
             lookupTicket = BPLib.Coalesce.latest(lookupOwner, publishLookup, LOOKUP_DELAY_MS, lookupOwner)
         end
@@ -403,18 +457,26 @@ function M.new(owner, now, count, decaySquare)
         lookupHead, lookupTail = 1, 0
     end
 
+    local function clearRollCache()
+        for _, job in pairs(queued) do
+            BPLib.Jobs.cancel(job.ticket)
+        end
+        queued, recent, recentOrder = {}, {}, {}
+        recentSlot = 0
+        clearLookup()
+        SurvivorBuildings.clearRolls()
+    end
+
     if Events.OnInitGlobalModData then Events.OnInitGlobalModData.Add(clearLookup) end
     if Events.OnDisconnect then Events.OnDisconnect.Add(clearLookup) end
 
     local function setLookupEnabled(enabled)
         lookupEnabled = enabled
-        if not enabled then clearLookup() end
     end
 
     publishLookup = function()
         lookupTicket = nil
         local cfg, cell = Data.TYL_GetConfig(), C.apiCell()
-        if not lookupEnabled then return end
         if not cfg or cfg._sbxPending or not cell then
             scheduleLookup()
             return
@@ -426,19 +488,23 @@ function M.new(owner, now, count, decaySquare)
         C.cell = cell
 
         local time = now()
-        -- Retry entries at the tail so a busy building or a partial pass cannot block other buildings.
+        -- Leave waiting entries in place while there are no job slots.
+        local pending = countActiveJobs()
         local last = math.min(lookupTail, lookupHead + LOOKUP_BATCH_SIZE - 1)
-        while lookupHead <= last and not BPLib.Jobs.checkpoint() do
+        while lookupHead <= last and pending < cfg.buildingDecayQueueLimit and not BPLib.Jobs.checkpoint() do
             local entry = lookupQueue[lookupHead]
             lookupQueue[lookupHead] = nil
             lookupHead = lookupHead + 1
-            if not entry.retryAt or entry.retryAt <= time then
+            if queued[entry.id] or (not lookupEnabled and not entry.regenerated) then
+                entry.retryAt = nil
+            elseif not entry.retryAt or entry.retryAt <= time then
                 entry.retryAt = nil
                 for _, point in pairs(entry.points) do
                     local square = cell:getGridSquare(point.x, point.y, point.z)
                     local building = square and M.definitionAt(square)
                     if building and building:getIDString() == entry.id then
-                        local _, _, retryAt = discover(square, cfg, false, building)
+                        local _, _, retryAt = discover(square, cfg, false, building, pending)
+                        if queued[entry.id] then pending = pending + 1 end
                         entry.retryAt = retryAt
                         break
                     end
@@ -456,9 +522,12 @@ function M.new(owner, now, count, decaySquare)
     end
 
     local function lookupChunk(chunk)
-        if not lookupEnabled or not C.gmdReady then return end
+        if not C.gmdReady then return end
+        local regenerated = isServer() and chunk:isNewChunk()
+        if not lookupEnabled and not regenerated then return end
         local cfg = Data.TYL_GetConfig()
-        if not cfg or cfg._sbxPending or cfg.optimization.radius < 1 then return end
+        local scan = lookupEnabled and cfg and not cfg._sbxPending and cfg.optimization.radius >= 1
+        if not scan and not regenerated then return end
         local world = getWorld()
         local grid = world and world:getMetaGrid() or false
         local seen = {}
@@ -470,15 +539,31 @@ function M.new(owner, now, count, decaySquare)
                     if building and not seen[building] then
                         seen[building] = true
                         local id = building:getIDString()
-                        local entry = lookupById[id]
-                        if not entry then
-                            entry = {id = id, points = {}}
-                            lookupTail = lookupTail + 1
-                            lookupQueue[lookupTail], lookupById[id] = entry, entry
-                        end
-                        -- Keep one coordinate per chunk. Any still-loaded part can start the pass.
                         local wx, wy = square:getX(), square:getY()
-                        entry.points[(wx - x) .. ":" .. (wy - y)] = {x = wx, y = wy, z = z}
+                        local chunkKey = chunkKeyAt(wx, wy)
+                        local reset = regenerated and not SurvivorBuildings.isClaimed(building)
+                            and SurvivorBuildings.resetRegeneratedBuilding(id, chunkKey)
+                        if reset then
+                            local job = queued[id]
+                            if job then BPLib.Jobs.cancel(job.ticket) end
+                            recent[id], queued[id] = nil, nil
+                            count("survivorBuildingsResetOnRegeneration")
+                            if cfg and not cfg._sbxPending then logSkip(cfg, id, square, "regenerated_chunk") end
+                        end
+                        if scan or reset then
+                            local entry = lookupById[id]
+                            if not entry then
+                                entry = {id = id, points = {}}
+                                lookupTail = lookupTail + 1
+                                lookupQueue[lookupTail], lookupById[id] = entry, entry
+                            end
+                            if reset then
+                                entry.regenerated = true
+                                entry.retryAt = nil
+                            end
+                            -- Keep one coordinate per chunk. Any still-loaded part can start the pass.
+                            entry.points[chunkKey] = {x = wx, y = wy, z = z}
+                        end
                     end
                 end
             end
@@ -487,7 +572,7 @@ function M.new(owner, now, count, decaySquare)
     end
 
     return {discover = discover, lookupChunk = lookupChunk, scheduleLookup = scheduleLookup,
-        setLookupEnabled = setLookupEnabled}
+        setLookupEnabled = setLookupEnabled, clearRollCache = clearRollCache}
 end
 
 return M

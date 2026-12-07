@@ -15,7 +15,7 @@ local TYL_ToNumber = U.TYL_ToNumber
 local M = {}
 local DF = { map = {}, n = 0, cap = 20000, on = (TYL_TEST_DEFER_OFF ~= true), wx = 0, wy = 0 }
 
-local TYL_B_PATTERN_VERSION = 19
+local TYL_B_PATTERN_VERSION = 20
 
 function DF.perfTx()
     local p = TYL_C.perf
@@ -2847,6 +2847,7 @@ end
 
 local function PlanFor(i, j, x, y, z)
     local stc = ST[j][i]
+    local base = BASE[j][i]
     local cleared = (stc == 2 or stc == 4)
     if not Eligible(i, j) and not (cleared and DF.RimOk(i, j)) then
         return nil, 0
@@ -2856,21 +2857,29 @@ local function PlanFor(i, j, x, y, z)
             G3[oy + 2][ox + 2] = MAT[j + oy][i + ox]
         end
     end
-    if DF.HARD and BASE[j][i] ~= "natural" and (G3[1][2] or G3[3][2] or G3[2][1] or G3[2][3]) then
-        local ni = { { 1, 2, 0, -1 }, { 3, 2, 0, 1 }, { 2, 1, -1, 0 }, { 2, 3, 1, 0 } }
-        for k = 1, 4 do
-            local e = ni[k]
-            if G3[e[1]][e[2]] == nil then
-                local jj, ii = j + e[4], i + e[3]
+    local hasBlendNeighbor = G3[1][2] or G3[3][2] or G3[2][1] or G3[2][3]
+    -- A full map grass tile can feather onto bare pavement without taking it over.
+    local grassFringe = not hasBlendNeighbor and not G3[2][2] and z == 0 and (base == "road" or base == "concrete")
+        and not cleared and DF.FEAT[j][i] < DF.F_ROOM and (DF.SMUL[DF.ABN] or 0) > 0
+    if DF.HARD and base ~= "natural" and (hasBlendNeighbor or grassFringe) then
+        for k = 1, #DF.PD do
+            local dx, dy = DF.PD[k][1], DF.PD[k][2]
+            local row, col = G3[dy + 2], dx + 2
+            if row[col] == nil then
+                local jj, ii = j + dy, i + dx
                 if BASE[jj][ii] == "natural" and ST[jj][ii] ~= 3 then
                     local sq = SQ[jj][ii]
-                    if sq == true then sq = TYL_SquareAt(x + e[3], y + e[4], z) end
-                    G3[e[1]][e[2]] = sq and NaturalFloorFamily(sq, x + e[3], y + e[4], z) or nil
+                    if sq == true then sq = TYL_SquareAt(x + dx, y + dy, z) end
+                    if hasBlendNeighbor then
+                        row[col] = NaturalFloorFamily(sq, x + dx, y + dy, z)
+                    elseif DF.FEAT[jj][ii] < DF.F_ROOM then
+                        local fam = NaturalFullFloorFamily(sq, x + dx, y + dy, z)
+                        if DF.PGRASS[fam] or fam == "dirtgrass" then row[col] = fam end
+                    end
                 end
             end
         end
     end
-    local base = BASE[j][i]
     if DF.HARD and base == "natural" and not cleared then
         local any = false
         for oy = -1, 1 do
@@ -2981,7 +2990,8 @@ local function RebuildWindow(bx, by, cz)
     local ids = TYL_C.matIds
     local cs = TYL_C.colSig
     local oyk = oy + 64
-    local wsig = (DF.ABN or 0) * 7 + (DF.WLD or 0) * 3 + (DF.IRS or 0) + TYL_Floor((DF.YR or 1) * 100) * 101 + (DF.SHAPE or 1) * 977
+    local wsig = (DF.ABN or 0) * 7 + (DF.WLD or 0) * 3 + (DF.IRS or 0) + TYL_Floor((DF.YR or 1) * 100) * 101
+        + (DF.SHAPE or 1) * 977 + TYL_B_PATTERN_VERSION * 100003
     for i = 1, GRID do
         local x = ox + i
         local ck = (x * 16384 + oyk) * 64 + zoff

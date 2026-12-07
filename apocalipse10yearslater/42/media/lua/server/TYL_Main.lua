@@ -11,14 +11,13 @@ local TYL_InvalidateConfig = Data.TYL_InvalidateConfig
 
 local M = {}
 local RegionDecay = isServer() and require("Core/TYL_RegionDecay")
-local chunkLoadRegistered = false
 local buildingLookupEnabled = false
 local chunkDecayEnabled = false
 local regionDecayRegistered = false
 local serverStarted = false
 
 local function decayOnChunkLoad(chunk)
-    if buildingLookupEnabled then Sched.TYL_LookupLoadedBuildings(chunk) end
+    Sched.TYL_LookupLoadedBuildings(chunk)
     if chunkDecayEnabled then
         local handledBySweep = regionDecayRegistered and RegionDecay.TYL_HandlesLoadedSquare or nil
         Sched.TYL_DecayOnChunkLoad(chunk, handledBySweep, buildingLookupEnabled)
@@ -57,12 +56,6 @@ local function updateDecayRegistration()
         end
         chunkDecayEnabled = decay
     end
-
-    local enabled = buildingLookupEnabled or chunkDecayEnabled
-    if enabled ~= chunkLoadRegistered then
-        if enabled then Events.LoadChunk.Add(decayOnChunkLoad) else Events.LoadChunk.Remove(decayOnChunkLoad) end
-        chunkLoadRegistered = enabled
-    end
 end
 
 local function warnUnresolvedMaps()
@@ -89,6 +82,7 @@ if Events.OnInitGlobalModData then
 end
 if isServer() and Events.OnServerStarted then
     Events.OnServerStarted.Add(warnUnresolvedMaps)
+    if Events.LoadChunk then Events.LoadChunk.Add(decayOnChunkLoad) end
 end
 if Events.OnServerStarted then
     Events.OnServerStarted.Add(TYL_WakeDecay)
@@ -106,6 +100,8 @@ if Events.OnClientCommand then
     Events.OnClientCommand.Add(function(module, command, player, args)
         if module == Admin.MODULE and command == Admin.COMMAND then
             Sched.TYL_QueueAdminDecay(player, args)
+        elseif module == Admin.MODULE and command == Admin.CLEAR_BUILDING_ROLL_CACHE then
+            Sched.TYL_ClearBuildingRollCache(player)
         else
             TYL_OnClientCommand(module, command, player, args)
         end

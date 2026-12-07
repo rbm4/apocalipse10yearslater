@@ -1,4 +1,19 @@
+local C = require("Core/TYL_Cache")
+
 local M = {}
+
+function M.addToContainer(square, state, object, container, item)
+    -- AddItem queues food for updates, so check that the target is still live at insertion.
+    local cell = C.apiCell()
+    if not cell or cell:getGridSquare(state.x, state.y, state.z) ~= square then
+        return nil, "square_unloaded"
+    end
+    if container:getParent() ~= object or object:getSquare() ~= square
+        or object:getObjectIndex() < 0 or object:getContainerIndex(container) < 0 then
+        return nil, "mutation_failed"
+    end
+    return container:AddItem(item)
+end
 
 local function addWeights(pool, distribution, scale)
     local items = distribution and distribution.items
@@ -31,7 +46,7 @@ local function addDistribution(pool, distribution, procedural)
     end
 end
 
-local function addItem(container, pool)
+local function addItem(square, state, object, container, pool)
     local total = 0
     for _, entry in ipairs(pool) do total = total + entry.weight end
     while total > 0 and #pool > 0 do
@@ -47,41 +62,52 @@ local function addItem(container, pool)
         local entry = table.remove(pool, selected)
         total = total - entry.weight
         local item = instanceItem(entry.type)
-        if item and container:hasRoomFor(nil, item) and container:AddItem(item) == item then
-            if isServer() then pcall(sendAddItemToContainer, container, item) end
-            return true
+        if item and container:hasRoomFor(nil, item) then
+            local added, retry = M.addToContainer(square, state, object, container, item)
+            if retry then return false, retry end
+            if added == item then
+                if isServer() then pcall(sendAddItemToContainer, container, item) end
+                return true
+            end
         end
     end
     return false
 end
 
-local function stockContainer(container, roomName)
+local function stockContainer(square, state, object, container)
     local distributions = SuburbsDistributions or {}
     local procedural = ProceduralDistributions and ProceduralDistributions.list or {}
-    local room = distributions[roomName] or {}
+    local room = distributions[state.roomName] or {}
     local generic = distributions.all or {}
     local kind = container:getType()
     local pool = {}
     addDistribution(pool, room[kind] or room.other or room.all, procedural)
-    if addItem(container, pool) then return true end
+    local added, retry = addItem(square, state, object, container, pool)
+    if added or retry then return added, retry end
 
     pool = {}
     addDistribution(pool, generic[kind] or generic.other or generic.all, procedural)
-    if addItem(container, pool) then return true end
+    added, retry = addItem(square, state, object, container, pool)
+    if added or retry then return added, retry end
 
     pool = {}
     addWeights(pool, procedural.KitchenDryFood, 100)
-    return addItem(container, pool)
+    return addItem(square, state, object, container, pool)
 end
 
-function M.stock(objects, roomName, record)
+function M.stock(square, state)
+    local record = state.house
     if record.added >= record.goal then return end
+    local objects = square:getObjects()
     for i = 0, objects:size() - 1 do
         local obj = objects:get(i)
         for index = 0, obj:getContainerCount() - 1 do
             local container = obj:getContainerByIndex(index)
             if container then
-                while record.added < record.goal and stockContainer(container, roomName) do
+                while record.added < record.goal do
+                    local added, retry = stockContainer(square, state, obj, container)
+                    if retry then return retry end
+                    if not added then break end
                     record.added = record.added + 1
                 end
                 if record.added == record.goal then return end

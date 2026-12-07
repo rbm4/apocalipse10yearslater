@@ -1,4 +1,8 @@
-local M = {MODULE = "TYLTreeGen", COMMAND = "TYL_forceDecay"}
+local M = {
+    MODULE = "TYLTreeGen",
+    COMMAND = "TYL_forceDecay",
+    CLEAR_BUILDING_ROLL_CACHE = "TYL_clearBuildingRollCache",
+}
 local MAX_DISTANCE = 12
 
 function M.isAdmin(player)

@@ -26,6 +26,10 @@ local TYL_ToString = U.TYL_ToString
 local M = {}
 
 local TYL_BarPool = nil
+local simonBarricades = {
+    { "barricades_Simon_MD_19", "barricades_Simon_MD_5" },
+    { "barricades_Simon_MD_22", "barricades_Simon_MD_9" },
+}
 
 local TYL_BarFilter = {
     strictWhitelist = true,
@@ -357,6 +361,7 @@ local function TYL_BarIsPackTile(name)
     return TYL_StartsWith(name, "DylansJunkstacks01_")
         or TYL_StartsWith(name, "DylansJunkstacks02_")
         or TYL_StartsWith(name, "DylansOvergrown01_")
+        or TYL_StartsWith(name, "barricades_Simon_MD_")
 end
 
 local function TYL_BarAlreadyOn(square, objects, names)
@@ -737,6 +742,33 @@ local function TYL_BarPlace(square, sprite, north, px, py, pz)
     return true, nil
 end
 
+function M.placeSurvivorBarricade(square, opening, cfg)
+    if cfg.viewpointCompatibility or not cfg.zombiesThumpConstruction then return false end
+    local x, y, z = square:getX(), square:getY(), square:getZ()
+    local north = opening:isNorth()
+    local objects = TYL_ObjListAt(square, x, y, z)
+    local names = TYL_NamesAt(objects)
+    if TYL_BarAlreadyOn(square, objects, names) then
+        for i = 1, objects.n do
+            local obj = objects[i]
+            if TYL_InstanceOf(obj, "IsoThumpable") and obj:isNorth() == north
+                and obj:hasModData() and obj:getModData().TYLBarricade == true then
+                return true
+            end
+        end
+        return false
+    end
+    if not TYL_BarRoofClear(square, x, y, z, north) or TYL_BarSquareHasFurniture(objects, names) then
+        return false
+    end
+    local style = TYL_Hash2D(x, y, 4127 + z * 31 + (north and 1 or 0))
+    if style < 1 / 3 then return false end
+    local pool = style < 2 / 3 and simonBarricades or TYL_BarGetPool()
+    local sprite = TYL_BarPickSprite(pool, x, y, north)
+    if not sprite then return false end
+    return TYL_BarPlace(square, sprite, north, x, y, z)
+end
+
 local function TYL_BarHandleDismantle(player, args)
     if not player or not args then
         return false
@@ -914,7 +946,7 @@ local function TYL_ProcessSquareBarricades(square, cfg, px, py, pz, storyOpening
 
     local building = TYL_BarBuildingAt(square, x, y, z)
     local definition = square:getBuildingDef() or (building and building:getDef())
-    if not storyOpening and not SurvivorBuildings.hasBuildingWideEffects(definition) then
+    if not cfg.forceSurvivorBarricades or not (storyOpening or SurvivorBuildings.hasBuildingWideEffects(definition)) then
         if percentage <= 0 then return end
         if building and building.getId then
             local bid = building:getId()
@@ -928,7 +960,8 @@ local function TYL_ProcessSquareBarricades(square, cfg, px, py, pz, storyOpening
         openingPct = 100
     end
 
-    if openingPct <= 0 or (not storyOpening and TYL_Hash2D(x, y, 913) * 100 >= openingPct) then
+    if not (storyOpening and cfg.forceSurvivorBarricades)
+        and (openingPct <= 0 or TYL_Hash2D(x, y, 913) * 100 >= openingPct) then
         return
     end
 

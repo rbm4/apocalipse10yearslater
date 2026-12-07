@@ -1,3 +1,5 @@
 {
- "ContextMenu_TYL_ForceDecayArea": "Force Decay in This Area (3x3)"
+ "ContextMenu_TYL_ForceDecayArea": "Force Decay in This Area (3x3)",
+ "ContextMenu_TYL_ClearBuildingRollCache": "Clear the Building Roll Cache",
+ "ContextMenu_TYL_ClearBuildingRollCache_Confirm": "Clear saved survivor-building rolls for the entire world? Buildings roll again when discovered. Existing stories and their progress are kept."
 }

@@ -492,6 +492,14 @@ option TYL.survivorBuildingInterval
     translation = TYL_survivorBuildingInterval,
 }
 
+option TYL.forceSurvivorBarricades
+{
+    type = boolean,
+    default = true,
+    page = TYLUrban,
+    translation = TYL_forceSurvivorBarricades,
+}
+
 option TYL.barricadedHousePercentage
 {
     type = integer,
@@ -674,6 +682,16 @@ option TYL.buildingLookup
     default = false,
     page = TYLPerformance,
     translation = TYL_buildingLookup,
+}
+
+option TYL.buildingDecayQueueLimit
+{
+    type = integer,
+    min = 1,
+    max = 64,
+    default = 12,
+    page = TYLPerformance,
+    translation = TYL_buildingDecayQueueLimit,
 }
 
 option TYL.chunkLoadBudgetMs

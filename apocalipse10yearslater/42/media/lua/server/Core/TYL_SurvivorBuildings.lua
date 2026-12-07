@@ -2,6 +2,58 @@ local StoryCatalog = require("Urban/TYL_SurvivorStoryCatalog")
 
 local M = {}
 local DATA_KEY = "TYLSurvivorBuildingsV1"
+local CHUNKS_KEY = "TYLSurvivorBuildingChunksV1"
+
+function M.clearRolls()
+    ModData.remove(DATA_KEY)
+end
+
+function M.seenChunk(id, chunkKey)
+    local rolls = ModData.get(DATA_KEY)
+    if not rolls or rolls[id] == nil then return end
+    local buildings = ModData.getOrCreate(CHUNKS_KEY)
+    local chunks = buildings[id]
+    if not chunks then
+        chunks = {}
+        buildings[id] = chunks
+    end
+    chunks[chunkKey] = true
+end
+
+function M.retainedChunks(id)
+    local buildings = ModData.get(CHUNKS_KEY)
+    return buildings and buildings.retained and buildings.retained[id]
+end
+
+function M.resetRegeneratedBuilding(id, chunkKey)
+    local rolls = ModData.get(DATA_KEY)
+    local records = ModData.get(StoryCatalog.RECORDS_KEY)
+    local record = records and records[id]
+    local buildings = ModData.get(CHUNKS_KEY)
+    local chunks = buildings and buildings[id]
+    local retained = M.retainedChunks(id)
+    local wasRetained = retained and retained[chunkKey]
+    if wasRetained then retained[chunkKey] = nil end
+    if (not rolls or rolls[id] == nil) and not record then return wasRetained end
+    if chunks and not chunks[chunkKey] and not wasRetained then return false end
+
+    -- Legacy decisions have no chunk history. A base-map load is their migration signal.
+    if chunks then
+        local applied = record and (record.appliedChunks or chunks)
+        if applied then
+            buildings.retained = buildings.retained or {}
+            retained = retained or {}
+            for key in pairs(applied) do
+                if key ~= chunkKey then retained[key] = true end
+            end
+            buildings.retained[id] = retained
+        end
+        buildings[id] = {}
+    end
+    if rolls then rolls[id] = nil end
+    if records then records[id] = nil end
+    return true
+end
 
 function M.isClaimed(building)
     return isServer() and SafeHouse.getSafehouseOverlapping(
