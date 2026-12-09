@@ -26,10 +26,11 @@ local TYL_ToString = U.TYL_ToString
 local M = {}
 
 local TYL_BarPool = nil
-local simonBarricades = {
-    { "barricades_Simon_MD_19", "barricades_Simon_MD_5" },
-    { "barricades_Simon_MD_22", "barricades_Simon_MD_9" },
-}
+-- Even-numbered halves are on the screen-left. Group pairs by the wall
+-- edge they follow, as shown in the Simon MD tile sheet.
+local simonNorthPairs = { 0, 2, 4, 6, 8, 10, 12, 42, 44, 46, 48, 50, 52, 54 }
+local simonWestPairs = { 14, 16, 18, 20, 22, 24, 26, 28, 30, 32, 34, 36, 38, 40 }
+local simonPrefix = "barricades_Simon_MD_"
 
 local TYL_BarFilter = {
     strictWhitelist = true,
@@ -361,7 +362,7 @@ local function TYL_BarIsPackTile(name)
     return TYL_StartsWith(name, "DylansJunkstacks01_")
         or TYL_StartsWith(name, "DylansJunkstacks02_")
         or TYL_StartsWith(name, "DylansOvergrown01_")
-        or TYL_StartsWith(name, "barricades_Simon_MD_")
+        or TYL_StartsWith(name, simonPrefix)
 end
 
 local function TYL_BarAlreadyOn(square, objects, names)
@@ -602,7 +603,7 @@ local function TYL_BarPickSprite(pool, x, y, north)
     end
 end
 
-local function TYL_BarPlace(square, sprite, north, px, py, pz)
+local function TYL_BarCreate(square, sprite, north, px, py, pz)
     if not square or not sprite then
         return false, "invalid placement"
     end
@@ -727,20 +728,130 @@ local function TYL_BarPlace(square, sprite, north, px, py, pz)
         modData.TYLMaxHealth = 500
     end
 
-    local added = false
+    return obj
+end
 
-    pcall(function()
-        added = TYL_AddObject(square, obj, px, py, pz)
-    end)
+local function TYL_BarPlace(square, sprite, north, x, y, z)
+    local obj = TYL_BarCreate(square, sprite, north, x, y, z)
+    if not obj then return false end
+    local ok, added = pcall(TYL_AddObject, square, obj, x, y, z)
+    if not ok or not added then return false end
+    U.TYL_Tx(obj)
+    return true
+end
 
-    if not added then
-        return false, (err or "") .. " addobject:false"
+local function simonCompanionSquare(square, outside, north, x, y, z)
+    local neighbor = TYL_SquareAt(x, y, z)
+    -- Keep both objects in the same chunk so removal can always find the mate.
+    if not neighbor or neighbor:getChunk() ~= square:getChunk()
+        or neighbor:getRoomIDString() ~= square:getRoomIDString()
+        or square:isSomethingTo(neighbor)
+        or U.TYL_IsClaimedAt(x, y) or not U.TYL_CanEditAt(x, y, z)
+        or not TYL_BarHasValidFloor(neighbor, x, y, z)
+        or not TYL_BarRoofClear(neighbor, x, y, z, north) then
+        return nil
     end
 
-    U.TYL_Tx(obj)
+    local across = TYL_SquareAt(north and x or x - 1, north and y - 1 or y, z)
+    if not across or across:getRoomIDString() ~= outside:getRoomIDString() then return nil end
 
-    return true, nil
+    local wall = neighbor:getWall(north)
+    if not wall or neighbor:getWall(not north) or neighbor:isWindowTo(across) or neighbor:isDoorTo(across) then
+        return nil
+    end
+    local floor = neighbor:getFloor()
+    local objects = neighbor:getObjects()
+    for i = 0, objects:size() - 1 do
+        local obj = objects:get(i)
+        if obj ~= floor and obj ~= wall then return nil end
+    end
+    return neighbor
 end
+
+local function placeSimonPair(square, opening, north, x, y, z)
+    if NativeSync.isSnapshot() or TYL_C.holdOn or not U.TYL_CanEditAt(x, y, z) then return false end
+    local outside = opening:getOppositeSquare()
+    if not outside then return false end
+
+    -- Screen-right along a north wall is +X. Along a west wall it is -Y.
+    local dx, dy = north and 1 or 0, north and 0 or -1
+    local nx, ny = x - dx, y - dy
+    local neighbor = simonCompanionSquare(square, outside, north, nx, ny, z)
+    local anchorIsLeft = false
+    if not neighbor then
+        nx, ny = x + dx, y + dy
+        neighbor = simonCompanionSquare(square, outside, north, nx, ny, z)
+        anchorIsLeft = true
+    end
+    if not neighbor then return false end
+
+    local pairs = north and simonNorthPairs or simonWestPairs
+    local start = math.floor(TYL_Hash2D(x, y, 919) * #pairs)
+    local anchorSprite, companionSprite
+    for i = 0, #pairs - 1 do
+        local leftIndex = pairs[(start + i) % #pairs + 1]
+        local left, right = simonPrefix .. leftIndex, simonPrefix .. (leftIndex + 1)
+        if TYL_BarSpriteUsable(left) and TYL_BarSpriteUsable(right) then
+            anchorSprite, companionSprite = left, right
+            if not anchorIsLeft then anchorSprite, companionSprite = right, left end
+            break
+        end
+    end
+    if not anchorSprite then return false end
+
+    local anchor = TYL_BarCreate(square, anchorSprite, north, x, y, z)
+    local companion = TYL_BarCreate(neighbor, companionSprite, north, nx, ny, z)
+    if not anchor or not companion then return false end
+
+    local anchorOK, anchorAdded = pcall(TYL_AddObject, square, anchor, x, y, z)
+    local companionOK, companionAdded
+    if anchorOK and anchorAdded then
+        companionOK, companionAdded = pcall(TYL_AddObject, neighbor, companion, nx, ny, z)
+    end
+    if not companionOK or not companionAdded then
+        if companion:getObjectIndex() >= 0 then neighbor:RemoveTileObject(companion, false) end
+        if anchor:getObjectIndex() >= 0 then square:RemoveTileObject(anchor, false) end
+        return false
+    end
+
+    local anchorData, companionData = anchor:getModData(), companion:getModData()
+    anchorData.TYLSimonMateX, anchorData.TYLSimonMateY = nx, ny
+    companionData.TYLSimonMateX, companionData.TYLSimonMateY = x, y
+    U.TYL_Tx(anchor)
+    U.TYL_Tx(companion)
+    return true
+end
+
+local removingSimonMate
+local function removeSimonMate(obj)
+    if removingSimonMate or not TYL_InstanceOf(obj, "IsoThumpable") or not obj:hasModData() then return end
+    local data = obj:getModData()
+    local nx, ny = data.TYLSimonMateX, data.TYLSimonMateY
+    if not data.TYLBarricade or nx == nil or ny == nil then return end
+
+    local x, y, z = obj:getX(), obj:getY(), obj:getZ()
+    -- Use the live cell so scheduled decay's square filter cannot hide the mate.
+    local neighbor = obj:getCell():getGridSquare(nx, ny, z)
+    if not neighbor then return end
+    local objects = neighbor:getObjects()
+    for i = 0, objects:size() - 1 do
+        local mate = objects:get(i)
+        if TYL_InstanceOf(mate, "IsoThumpable") and mate:hasModData() then
+            local mateData = mate:getModData()
+            if mateData.TYLBarricade and mateData.TYLSimonMateX == x and mateData.TYLSimonMateY == y then
+                NativeSync.flushSquare(neighbor)
+                removingSimonMate = true
+                local ok, err = pcall(neighbor.transmitRemoveItemFromSquare, neighbor, mate, false)
+                removingSimonMate = nil
+                if not ok then error(err) end
+                U.TYL_MarkEditedAt(nx, ny, z)
+                return
+            end
+        end
+    end
+end
+
+Events.OnObjectAboutToBeRemoved.Add(removeSimonMate)
 
 function M.placeSurvivorBarricade(square, opening, cfg)
     if cfg.viewpointCompatibility or not cfg.zombiesThumpConstruction then return false end
@@ -763,8 +874,8 @@ function M.placeSurvivorBarricade(square, opening, cfg)
     end
     local style = TYL_Hash2D(x, y, 4127 + z * 31 + (north and 1 or 0))
     if style < 1 / 3 then return false end
-    local pool = style < 2 / 3 and simonBarricades or TYL_BarGetPool()
-    local sprite = TYL_BarPickSprite(pool, x, y, north)
+    if style < 2 / 3 and placeSimonPair(square, opening, north, x, y, z) then return true end
+    local sprite = TYL_BarPickSprite(TYL_BarGetPool(), x, y, north)
     if not sprite then return false end
     return TYL_BarPlace(square, sprite, north, x, y, z)
 end
