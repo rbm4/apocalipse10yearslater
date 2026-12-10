@@ -2,6 +2,8 @@ local M = {
     MODULE = "TYLTreeGen",
     COMMAND = "TYL_forceDecay",
     CLEAR_BUILDING_ROLL_CACHE = "TYL_clearBuildingRollCache",
+    LIST_SURVIVOR_STORIES = "TYL_listSurvivorStories",
+    FORCE_SURVIVOR_STORY = "TYL_forceSurvivorStory",
 }
 local MAX_DISTANCE = 12
 

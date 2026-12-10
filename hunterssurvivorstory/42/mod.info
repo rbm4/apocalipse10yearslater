@@ -1,0 +1,7 @@
+name=Hunter Survivor Stories
+id=hunterssurvivorstory
+poster=poster.png
+icon=icon.png
+pzversion=42
+versionMin=42.20.0
+require=\apocalipse10yearslater,\ResidentEvilHuntersB42

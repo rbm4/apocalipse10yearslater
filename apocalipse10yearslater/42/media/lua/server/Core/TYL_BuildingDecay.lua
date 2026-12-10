@@ -117,6 +117,7 @@ function M.new(owner, now, count, decaySquare)
     local function processTile(job, cfg, overBudget, loadedChunks)
         local bounds = job.bounds
         local border = job.phase == "border"
+        local cleanup = job.phase == "cleanup"
         local survivors = job.phase == "survivors"
         local key = job.x .. ":" .. job.y .. ":" .. bounds.z
         local result = job.decayResults[key]
@@ -134,7 +135,7 @@ function M.new(owner, now, count, decaySquare)
         local chunkX = job.x - job.x % CHUNK_WIDTH
         local chunkY = job.y - job.y % CHUNK_WIDTH
         local chunkKey = chunkX .. ":" .. chunkY
-        if survivors and job.retainedChunks and job.retainedChunks[chunkKey] then
+        if (survivors or cleanup) and job.retainedChunks and job.retainedChunks[chunkKey] then
             job.x = chunkX + CHUNK_WIDTH
             return
         end
@@ -147,7 +148,7 @@ function M.new(owner, now, count, decaySquare)
             if job.loadedChunks[chunkKey] then return "chunk_unloaded" end
             job.partial, job.target = true, nil
             if not border then
-                if bounds.storyArea then job.storyPartial = true end
+                if cleanup or bounds.storyArea then job.storyPartial = true end
                 if job.house then job.housePartial = true end
             end
             job.unloadedSpans = job.unloadedSpans + 1
@@ -160,6 +161,11 @@ function M.new(owner, now, count, decaySquare)
             job.seenChunks[chunkKey] = true
             SurvivorBuildings.seenChunk(job.id, chunkKey)
         end
+        if storyPending and job.cleaned and not job.cleaned[key] then
+            job.partial, job.storyPartial = true, true
+            job.x = job.x + 1
+            return
+        end
         local state = job.target
         if not state then
             state = {x = job.x, y = job.y, z = bounds.z, building = job.building,
@@ -167,7 +173,7 @@ function M.new(owner, now, count, decaySquare)
                 ticket = job.ticket, encounter = encounter, definitionAt = M.definitionAt,
                 storyRoom = bounds.storyRoom, zombieTileBlocked = result == "furniture",
                 house = job.house, houseLootOnly = job.houseLootOnly, houseBarricades = job.houseBarricades,
-                roomName = bounds.roomName,
+                roomName = bounds.roomName, roomID = bounds.roomID, cleanupPhase = cleanup,
                 housePhase = housePending, storyPhase = survivors and not housePending}
             job.target = state
         end
@@ -176,7 +182,7 @@ function M.new(owner, now, count, decaySquare)
             record.appliedChunks = record.appliedChunks or {}
             record.appliedChunks[chunkKey] = true
         end
-        local rule = state.housePhase and Stories.houseStep
+        local rule = cleanup and Stories.clearZombies or state.housePhase and Stories.houseStep
             or (state.storyPhase and Stories.step or decayBuildingSquare)
         local done, reason = decaySquare(state, cfg, overBudget, rule, job.building)
         if not done then return end
@@ -194,13 +200,15 @@ function M.new(owner, now, count, decaySquare)
         if deferred then
             job.partial = true
             if not border then
-                if bounds.storyArea then job.storyPartial = true end
+                if cleanup or bounds.storyArea then job.storyPartial = true end
                 if job.house and not state.storyPhase then job.housePartial = true end
             end
             job.deferredTiles = job.deferredTiles + 1
         end
         local ready = done == true and not deferred
-        if state.housePhase then
+        if cleanup then
+            if ready then job.cleaned[key] = true end
+        elseif state.housePhase then
             if ready then job.house.squares[key] = true end
         elseif state.storyPhase then
             if ready then job.storyTiles = job.storyTiles + 1 end
@@ -263,7 +271,9 @@ function M.new(owner, now, count, decaySquare)
         while not overBudget() do
             local border = job.phase == "border"
             if job.room >= rooms:size() then
-                if job.phase == "rooms" then
+                if job.phase == "cleanup" then
+                    job.phase, job.room, job.rect = "rooms", 0, 0
+                elseif job.phase == "rooms" then
                     job.phase, job.room, job.rect = "border", 0, 0
                 elseif border and (job.house or encounter) then
                     job.phase, job.room, job.rect = "survivors", 0, 0
@@ -302,6 +312,7 @@ function M.new(owner, now, count, decaySquare)
                             storyArea = storyArea,
                             storyRoom = storyArea and StoryCatalog.matchesRoom(encounter.story, room),
                             roomName = room:getName(),
+                            roomID = storyArea and encounter.story.zombiesPerRoom and room:getIDString(),
                         }
                         job.x, job.y = job.bounds.x, job.bounds.y
                     end
@@ -340,7 +351,7 @@ function M.new(owner, now, count, decaySquare)
         return pending
     end
 
-    local function discover(square, cfg, adminProbe, building, pending)
+    local function discover(square, cfg, adminProbe, building, pending, forcedStoryID)
         local source
         if not building then building, source = M.definitionAt(square) end
         local id = building and building:getIDString()
@@ -354,35 +365,52 @@ function M.new(owner, now, count, decaySquare)
             logSkip(cfg, id, square, "safehouse")
             return true, true
         end
-        local survivor, rolled, pool, classification = SurvivorBuildings.classify(
-            building, cfg.survivorBuildingPercentage, cfg.survivorBuildingInterval, cfg.decayDebug.buildings)
-        if rolled then
-            count("survivorBuildingsRolled")
-            if survivor then count("survivorBuildingsMarked") end
-        end
-        SurvivorBuildings.seenChunk(id, chunkKeyAt(square:getX(), square:getY()))
-        local last = recent[id]
-        if last and last.untilMs > now() then
-            logSkip(cfg, id, square, "recent_pass")
-            return true, survivor, last.partial and last.untilMs
+        local survivor, pool, classification, forcedStory
+        if forcedStoryID then
+            pool = StoryCatalog.forBuilding(building)
+            forcedStory = pool.byId[forcedStoryID]
+            if not forcedStory then return true, nil, nil, "ineligible" end
+            survivor, classification = true, "admin_forced"
+        else
+            local rolled
+            survivor, rolled, pool, classification = SurvivorBuildings.classify(
+                building, cfg.survivorBuildingPercentage, cfg.survivorBuildingInterval, cfg.decayDebug.buildings)
+            if rolled then
+                count("survivorBuildingsRolled")
+                if survivor then count("survivorBuildingsMarked") end
+            end
+            SurvivorBuildings.seenChunk(id, chunkKeyAt(square:getX(), square:getY()))
+            local last = recent[id]
+            if last and last.untilMs > now() then
+                logSkip(cfg, id, square, "recent_pass")
+                return true, survivor, last.partial and last.untilMs
+            end
         end
 
         pending = pending or countActiveJobs()
-        if queued[id] then
+        local previousJob = queued[id]
+        if previousJob and not forcedStory then
             logSkip(cfg, id, square, "already_queued")
             return true, survivor
         end
-        if pending >= cfg.buildingDecayQueueLimit then
+        if not previousJob and pending >= cfg.buildingDecayQueueLimit then
             logSkip(cfg, id, square, "building_queue_full")
-            return true, survivor, now() + LOOKUP_DELAY_MS
+            return true, survivor, now() + LOOKUP_DELAY_MS, "busy"
         end
         local job = {id = id, building = building, survivor = survivor, phase = "rooms", room = 0, rect = 0,
             originX = square:getX(), originY = square:getY(), loadedChunks = {},
-            decayResults = {}, borderSeen = {}, seenChunks = {}, retainedChunks = SurvivorBuildings.retainedChunks(id),
+            decayResults = {}, borderSeen = {}, seenChunks = {},
+            retainedChunks = not forcedStory and SurvivorBuildings.retainedChunks(id),
             tiles = 0, storyTiles = 0, unloadedSpans = 0, deferredTiles = 0, decisions = {}}
         local storyStatus = "none"
         if survivor then
-            local record, story, rolledStory, roll, weight = Stories.getOrRoll(building, id, pool)
+            local record, story, rolledStory, roll, weight
+            if forcedStory then
+                story = forcedStory
+                record = Stories.newRecord(building, story, pool)
+            else
+                record, story, rolledStory, roll, weight = Stories.getOrRoll(building, id, pool)
+            end
             if rolledStory then
                 count("survivorStoryRolled." .. story.id)
                 if cfg.decayDebug.buildings then
@@ -413,6 +441,7 @@ function M.new(owner, now, count, decaySquare)
             end
             if story and not record.done then
                 job.encounter = {record = record, story = story, spawnFailed = {}}
+                if story.clearZombies then job.phase, job.cleaned = "cleanup", {} end
                 storyStatus = story.id
             elseif story then
                 storyStatus = "completed"
@@ -422,6 +451,12 @@ function M.new(owner, now, count, decaySquare)
         end
         local ticket, reason = jobs.start(run, job)
         if ticket then
+            if forcedStory then
+                if previousJob then BPLib.Jobs.cancel(previousJob.ticket) end
+                SurvivorBuildings.replaceStory(id, job.record)
+                SurvivorBuildings.seenChunk(id, chunkKeyAt(job.originX, job.originY))
+                recent[id] = nil
+            end
             job.ticket, queued[id] = ticket, job
             count("buildingsQueued")
             if cfg.decayDebug.buildings then
@@ -432,9 +467,14 @@ function M.new(owner, now, count, decaySquare)
             scheduleProgress(cfg)
         else
             logSkip(cfg, id, square, reason or "scheduler_rejected")
-            return true, survivor, now() + LOOKUP_DELAY_MS
+            return true, survivor, now() + LOOKUP_DELAY_MS, "busy"
         end
-        return true, survivor
+        return true, survivor, nil, "queued"
+    end
+
+    local function forceStory(square, cfg, building, storyID)
+        local _, _, _, status = discover(square, cfg, false, building, nil, storyID)
+        return status or "unavailable"
     end
 
     local lookupOwner = owner .. ".lookup"
@@ -571,7 +611,7 @@ function M.new(owner, now, count, decaySquare)
         scheduleLookup()
     end
 
-    return {discover = discover, lookupChunk = lookupChunk, scheduleLookup = scheduleLookup,
+    return {discover = discover, forceStory = forceStory, lookupChunk = lookupChunk, scheduleLookup = scheduleLookup,
         setLookupEnabled = setLookupEnabled, clearRollCache = clearRollCache}
 end
 

@@ -175,19 +175,42 @@ local function validateEntity(entry)
 end
 
 --- Register once from media/lua/server at load time. Returns true or raises a validation error.
---- Required: a stable, unique id, a positive integer weight, and rooms (lowercase map room names mapped to true).
+--- Required: a stable, unique id, a positive integer weight, and rooms unless buildingWide is true.
+--- buildingWide applies the encounter to every room of a building accepted by fits.
+--- zombiesPerRoom = {min, max, outfits} rolls a room quota. Each outfit entry has outfit and optional female.
+--- clearZombies opts in to removing existing live zombies before the survivor pass.
 --- Entities and loot are optional arrays. Zombie entries accept outfit and female (0-100).
 --- Body entries accept heldItem (qualified item ID). Loot uses Base item names without the module prefix.
 --- Optional room limits: minRoomArea, minLevel, adjacent (same format as rooms), adjacentShop (boolean).
 --- Optional boards and junk are percentage chances for reinforcement at the encounter boundary.
 --- Optional fits(signals) is a building filter. Signals include roomAreas (largest area per room name),
 --- roomCount, totalArea, garageRooms, shop, minLevel, and maxLevel.
---- Registered stories are room-scoped. Treat their definitions as immutable after registration.
+--- Treat registered definitions as immutable.
 function M.register(definition)
     assert(type(definition) == "table" and isString(definition.id), "story requires a nonempty id")
     assert(not registeredIDs[definition.id], "survivor story already registered: " .. definition.id)
     assert(isInteger(definition.weight, 1, MAX_POOL_WEIGHT - totalWeight), "story weight is outside the supported range")
-    validateRooms(definition.rooms, "rooms")
+    assert(definition.buildingWide == nil or type(definition.buildingWide) == "boolean",
+        "story.buildingWide must be a boolean")
+    assert(definition.clearZombies == nil or type(definition.clearZombies) == "boolean",
+        "story.clearZombies must be a boolean")
+    if definition.buildingWide then
+        assert(type(definition.fits) == "function", "building-wide stories require a story.fits filter")
+    else
+        validateRooms(definition.rooms, "rooms")
+    end
+    local density = definition.zombiesPerRoom
+    if density ~= nil then
+        assert(definition.buildingWide and type(density) == "table"
+            and isInteger(density.min, 1, MAX_POOL_WEIGHT - 1)
+            and isInteger(density.max, density.min, MAX_POOL_WEIGHT - 1),
+            "story.zombiesPerRoom requires buildingWide and a positive integer range")
+        validateList(density.outfits, "zombiesPerRoom.outfits", function(entry)
+            assert(type(entry) == "table" and isString(entry.outfit), "room zombie outfit must be a string")
+            assert(entry.female == nil or isInteger(entry.female, 0, 100), "room zombie female must be a percentage")
+        end)
+        assert(#density.outfits > 0, "story.zombiesPerRoom requires at least one outfit")
+    end
     if definition.adjacent ~= nil then validateRooms(definition.adjacent, "adjacent") end
     assert(definition.adjacentShop == nil or type(definition.adjacentShop) == "boolean",
         "story.adjacentShop must be a boolean")
@@ -210,7 +233,8 @@ function M.register(definition)
 
     local story = {
         id = definition.id, weight = definition.weight, rooms = definition.rooms,
-        entities = entities or {}, loot = loot or {}, scoped = true,
+        entities = entities or {}, loot = loot or {}, scoped = not definition.buildingWide,
+        buildingWide = definition.buildingWide, zombiesPerRoom = density, clearZombies = definition.clearZombies,
         fits = definition.fits, minRoomArea = definition.minRoomArea, minLevel = definition.minLevel,
         adjacent = definition.adjacent, adjacentShop = definition.adjacentShop, boards = boards, junk = junk,
     }
@@ -246,6 +270,11 @@ local function fitsHouse(signals)
         and signals.maxLevel - signals.minLevel + 1 <= MAX_HOUSE_LEVELS
 end
 
+function M.fitsHouseOrLargeBuilding(signals)
+    return fitsHouse(signals) or signals.totalArea >= MAX_HOUSE_AREA
+        or signals.roomCount > MAX_HOUSE_ROOMS or signals.maxLevel - signals.minLevel + 1 > MAX_HOUSE_LEVELS
+end
+
 local function fitsDetachedGarage(signals)
     return not signals.shop and signals.roomCount == signals.garageRooms
         and signals.roomCount <= MAX_GARAGE_ROOMS and signals.totalArea <= MAX_GARAGE_AREA
@@ -257,7 +286,7 @@ local function matchesRoom(story, name, area)
 end
 
 function M.matchesRoom(story, room)
-    return matchesRoom(story, string.lower(room:getName() or ""), room:getArea())
+    return story.buildingWide or matchesRoom(story, string.lower(room:getName() or ""), room:getArea())
 end
 
 local function findAnchors(building, story)
@@ -302,7 +331,10 @@ function M.forBuilding(building)
     pool = {stories = {}, byId = {}, anchors = {}, weight = 0}
     for _, story in ipairs(stories) do
         local eligible
-        if story.scoped or story.fits then
+        if story.buildingWide then
+            eligible = signals.roomCount > 0 and story.fits(signals)
+            if eligible then pool.wholeBuilding = true end
+        elseif story.scoped or story.fits then
             if not story.fits or story.fits(signals) then
                 local anchors = findAnchors(building, story)
                 if #anchors > 0 then

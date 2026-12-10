@@ -4,6 +4,13 @@ local M = {}
 local DATA_KEY = "TYLSurvivorBuildingsV1"
 local CHUNKS_KEY = "TYLSurvivorBuildingChunksV1"
 
+function M.replaceStory(id, record)
+    ModData.getOrCreate(DATA_KEY)[id] = true
+    ModData.getOrCreate(StoryCatalog.RECORDS_KEY)[id] = record
+    local retained = M.retainedChunks(id)
+    if retained then ModData.get(CHUNKS_KEY).retained[id] = nil end
+end
+
 function M.clearRolls()
     ModData.remove(DATA_KEY)
 end

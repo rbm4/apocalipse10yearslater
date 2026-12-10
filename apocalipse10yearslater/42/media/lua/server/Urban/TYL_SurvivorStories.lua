@@ -8,6 +8,7 @@ local U = require("Core/TYL_Utils")
 
 local M = {}
 local OPENING_TAG = "TYLStoryOpeningV1"
+local STORY_ZOMBIE_TAG = "TYLStoryZombieV1"
 local ZOMBIE_ATTEMPTS = 3
 local APPLIANCE_CONTAINERS = {
     fridge = true, freezer = true, stove = true, woodstove = true, microwave = true,
@@ -28,6 +29,13 @@ function M.hasBlockingFurniture(square)
     return false
 end
 
+function M.newRecord(building, story, pool)
+    local record = {id = story.id, spawned = {}, spawnSquares = {}, lootAdded = {}}
+    local anchors = pool.anchors[story.id]
+    if anchors then record.scope = Catalog.pickScope(building, story, anchors) end
+    return record
+end
+
 function M.getOrRoll(building, buildingID, pool)
     local records = ModData.getOrCreate(Catalog.RECORDS_KEY)
     local record = records[buildingID]
@@ -37,9 +45,7 @@ function M.getOrRoll(building, buildingID, pool)
     local roll = selection
     for _, story in ipairs(pool.stories) do
         if roll < story.weight then
-            record = {id = story.id, spawned = {}, spawnSquares = {}, lootAdded = {}}
-            local anchors = pool.anchors[story.id]
-            if anchors then record.scope = Catalog.pickScope(building, story, anchors) end
+            record = M.newRecord(building, story, pool)
             records[buildingID] = record
             return record, story, true, selection, pool.weight
         end
@@ -47,11 +53,31 @@ function M.getOrRoll(building, buildingID, pool)
     end
 end
 
-local function spawn(square, state, entry)
-    if entry.kind == "zombie" then
-        local zombies = addZombiesInOutfit(state.x, state.y, state.z, 1, entry.outfit, entry.female)
-        return zombies and zombies:size() > 0
+local function spawnZombie(state, entry)
+    local zombies = addZombiesInOutfit(state.x, state.y, state.z, 1, entry.outfit, entry.female)
+    if not zombies or zombies:isEmpty() then return false end
+    if state.encounter.story.clearZombies then
+        zombies:get(0):getModData()[STORY_ZOMBIE_TAG] = true
     end
+    return true
+end
+
+function M.clearZombies(square, _, _, overBudget)
+    local movers = square:getMovingObjects()
+    for index = movers:size() - 1, 0, -1 do
+        if overBudget() then return false end
+        local zombie = movers:get(index)
+        if U.TYL_InstanceOf(zombie, "IsoZombie") and zombie:getCurrentSquare() == square
+            and not zombie:isDead() and not zombie:isReanimatedPlayer()
+            and not (zombie:hasModData() and zombie:getModData()[STORY_ZOMBIE_TAG]) then
+            VirtualZombieManager.instance:removeZombieFromWorld(zombie)
+        end
+    end
+    return true
+end
+
+local function spawn(square, state, entry)
+    if entry.kind == "zombie" then return spawnZombie(state, entry) end
 
     local body
     if entry.kind == "skeleton" then
@@ -76,6 +102,24 @@ local function placeOccupant(square, state, key)
 
     -- A player or another decay stage can place furniture after the first pass.
     local zombieTileBlocked = state.zombieTileBlocked or M.hasBlockingFurniture(square)
+
+    local density = story.zombiesPerRoom
+    if density and not zombieTileBlocked then
+        record.roomZombies = record.roomZombies or {}
+        local room = record.roomZombies[state.roomID]
+        if not room then
+            room = {goal = ZombRand(density.min, density.max + 1), spawned = 0}
+            record.roomZombies[state.roomID] = room
+        end
+        if room.spawned < room.goal then
+            local entry = density.outfits[ZombRand(#density.outfits) + 1]
+            if spawnZombie(state, entry) then
+                room.spawned = room.spawned + 1
+                record.spawnSquares[key] = true
+            end
+            return
+        end
+    end
 
     for i, entry in ipairs(story.entities) do
         local slot = tostring(i)

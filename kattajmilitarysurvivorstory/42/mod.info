@@ -1,0 +1,7 @@
+name=KATTAJ1 Military Survivor Stories
+id=kattajmilitarysurvivorstory
+poster=poster.png
+icon=icon.png
+pzversion=42
+versionMin=42.20.0
+require=\apocalipse10yearslater,\KATTAJ1_Military

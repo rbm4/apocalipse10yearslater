@@ -52,6 +52,14 @@ Stories.register({ -- Add this story to the selection pool.
 })
 [/code]
 
+[h3]Building-wide stories[/h3]
+Set [b]buildingWide = true[/b] and supply a [b]fits(signals)[/b] filter to apply a story to every room of a matching building. For example, use [b]Stories.fitsHouseOrLargeBuilding[/b] to include regular houses and large buildings. Omit [b]rooms[/b] for this mode. Set [b]zombiesPerRoom = {min = 1, max = 3, outfits = {{outfit = "Police"}}}[/b] to roll a separate quota for each room, subject to available spawn tiles.
+
+Set [b]clearZombies = true[/b] to remove existing live zombies from eligible interior squares in the building before spawning the story occupants. The cleanup runs within the building job's tick budget and preserves reanimated players and story zombies from earlier passes. Cleanup is off by default.
+
+[h3]Companion story packs[/h3]
+Enable the Hunter, KATTAJ1 Military, or Umbrella and RPD companion mods to add their stories to the pool. Hunters have a high selection weight in hospitals and churches. Military, Umbrella, and RPD stories can roll in regular houses and large buildings. Each pack adds firearm and ammo stashes. Enabling RaccoonCityB42 adds its weapons to the stashes of new encounters and leaves the normal loot available.
+
 [h2]Building Lookup[/h2]
 
 Enable [b]Building Lookup (Recommended for Initial Decay)[/b] in the Performance sandbox settings to start building decay and survivor story rolls sooner. It is off by default and can run independently of [b]Decay on Chunk Load[/b].

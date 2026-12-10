@@ -102,6 +102,9 @@ if Events.OnClientCommand then
             Sched.TYL_QueueAdminDecay(player, args)
         elseif module == Admin.MODULE and command == Admin.CLEAR_BUILDING_ROLL_CACHE then
             Sched.TYL_ClearBuildingRollCache(player)
+        elseif module == Admin.MODULE and (command == Admin.LIST_SURVIVOR_STORIES
+            or command == Admin.FORCE_SURVIVOR_STORY) then
+            Sched.TYL_AdminSurvivorStory(player, command, args)
         else
             TYL_OnClientCommand(module, command, player, args)
         end

@@ -1,4 +1,6 @@
 local Admin = require("TYL_AdminDecay")
+local StoryCatalog = require("Urban/TYL_SurvivorStoryCatalog")
+local SurvivorBuildings = require("Core/TYL_SurvivorBuildings")
 local AgingJobs = require("Aging/TYL_AgingJobs")
 local NativeSync = require("Core/TYL_NativeSync")
 local BuildingDecay = require("Core/TYL_BuildingDecay")
@@ -279,7 +281,7 @@ local function protectExteriorOpening(obj, cfg, state)
 end
 
 local function decaySquare(state, cfg, overBudget, ruleStep, building)
-    local storyPhase = state.storyPhase or state.housePhase
+    local storyPhase = state.storyPhase or state.housePhase or state.cleanupPhase
     if not storyPhase and not state.sweepAllowsEdit and not state.started then
         state.started = true
         countTrace("jobsStarted")
@@ -304,7 +306,7 @@ local function decaySquare(state, cfg, overBudget, ruleStep, building)
         return "building_owned"
     end
     state.protectExteriorOpening = (not building or state.buildingExtension) and protectExteriorOpening or nil
-    if building and not state.agingDiscovered then
+    if building and not state.cleanupPhase and not state.agingDiscovered then
         discoverAging(square, cfg, false)
         state.agingDiscovered = true
     end
@@ -446,6 +448,37 @@ function M.TYL_ClearBuildingRollCache(player)
     if not C.gmdReady or not liveAdmin(player) then return end
     buildings.clearRollCache()
     print(string.format("TYL: %s cleared the survivor building roll cache", player:getUsername()))
+end
+
+function M.TYL_AdminSurvivorStory(player, command, args)
+    if not liveAdmin(player) or type(args) ~= "table" or type(args.requestID) ~= "number" then return end
+    local response = {requestID = args.requestID, status = "unavailable"}
+    local x, y, z = args.x, args.y, args.z
+    local cfg = Data.TYL_GetConfig()
+    local cell = C.gmdReady and C.apiCell()
+    if cell and cfg and not cfg._sbxPending and cfg.optimization.radius >= 1 and Admin.canTarget(player, x, y, z) then
+        local square = cell:getGridSquare(x, y, z)
+        local building = square and square:getFloor() and BuildingDecay.definitionAt(square)
+        if building and not SurvivorBuildings.isClaimed(building) and not U.TYL_IsClaimedAt(x, y) then
+            if command == Admin.LIST_SURVIVOR_STORIES then
+                local ids = {}
+                for _, story in ipairs(StoryCatalog.forBuilding(building).stories) do
+                    ids[#ids + 1] = story.id
+                end
+                table.sort(ids)
+                response.status = #ids > 0 and "list" or "ineligible"
+                response.storyIDs, response.buildingID = ids, building:getIDString()
+            elseif args.buildingID == building:getIDString() and type(args.storyID) == "string" then
+                C.cell = cell
+                response.status = buildings.forceStory(square, cfg, building, args.storyID)
+                if response.status == "queued" then
+                    print(string.format("TYL: %s forced survivor story %s at %d,%d,%d",
+                        player:getUsername(), args.storyID, x, y, z))
+                end
+            end
+        end
+    end
+    sendServerCommand(player, Admin.MODULE, command, response)
 end
 
 function M.TYL_QueueAdminDecay(player, args)
