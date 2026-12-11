@@ -126,7 +126,8 @@ function M.new(owner, now, count, decaySquare)
         local storyPending = survivors and bounds.storyArea and not Stories.squareComplete(encounter.record, key)
         local eligible = (survivors and (result == "ready" or result == "furniture")
             and (housePending or storyPending))
-            or (not survivors and result == nil and not (border and job.borderSeen[key]))
+            or (not survivors and result == nil and not (border and job.borderSeen[key])
+                and not (cleanup and job.cleaned[key] ~= nil))
         if not eligible then
             job.x = job.x + 1
             return
@@ -207,7 +208,7 @@ function M.new(owner, now, count, decaySquare)
         end
         local ready = done == true and not deferred
         if cleanup then
-            if ready then job.cleaned[key] = true end
+            job.cleaned[key] = ready
         elseif state.housePhase then
             if ready then job.house.squares[key] = true end
         elseif state.storyPhase then
@@ -441,7 +442,9 @@ function M.new(owner, now, count, decaySquare)
             end
             if story and not record.done then
                 job.encounter = {record = record, story = story, spawnFailed = {}}
-                if story.clearZombies then job.phase, job.cleaned = "cleanup", {} end
+                if rolledStory and story.clearZombies and SurvivorBuildings.claimStoryCleanup(id) then
+                    job.phase, job.cleaned = "cleanup", {}
+                end
                 storyStatus = story.id
             elseif story then
                 storyStatus = "completed"

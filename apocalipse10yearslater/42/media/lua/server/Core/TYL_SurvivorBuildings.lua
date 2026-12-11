@@ -4,9 +4,21 @@ local M = {}
 local DATA_KEY = "TYLSurvivorBuildingsV1"
 local CHUNKS_KEY = "TYLSurvivorBuildingChunksV1"
 
+local CLEANUP_KEY = "TYLSurvivorStoryCleanupV1"
+
+-- Claim before the first deletion. Story records can be replaced or reset independently.
+function M.claimStoryCleanup(id)
+    local claimed = ModData.getOrCreate(CLEANUP_KEY)
+    if claimed[id] then return false end
+    claimed[id] = true
+    return true
+end
+
 function M.replaceStory(id, record)
+    local records = ModData.getOrCreate(StoryCatalog.RECORDS_KEY)
+    if records[id] then M.claimStoryCleanup(id) end
     ModData.getOrCreate(DATA_KEY)[id] = true
-    ModData.getOrCreate(StoryCatalog.RECORDS_KEY)[id] = record
+    records[id] = record
     local retained = M.retainedChunks(id)
     if retained then ModData.get(CHUNKS_KEY).retained[id] = nil end
 end
@@ -58,6 +70,7 @@ function M.resetRegeneratedBuilding(id, chunkKey)
         buildings[id] = {}
     end
     if rolls then rolls[id] = nil end
+    if record then M.claimStoryCleanup(id) end
     if records then records[id] = nil end
     return true
 end

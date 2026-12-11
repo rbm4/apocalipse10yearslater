@@ -54,7 +54,10 @@ function M.getOrRoll(building, buildingID, pool)
 end
 
 local function spawnZombie(state, entry)
-    local zombies = addZombiesInOutfit(state.x, state.y, state.z, 1, entry.outfit, entry.female)
+    local femaleChance = entry.female
+    -- The native overload accepts a nullable integer here.
+    if type(femaleChance) ~= "number" then femaleChance = nil end
+    local zombies = addZombiesInOutfit(state.x, state.y, state.z, 1, entry.outfit, femaleChance)
     if not zombies or zombies:isEmpty() then return false end
     if state.encounter.story.clearZombies then
         zombies:get(0):getModData()[STORY_ZOMBIE_TAG] = true
